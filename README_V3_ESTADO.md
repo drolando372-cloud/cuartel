@@ -1,57 +1,60 @@
-# CUARTEL V3 — Estado de trabajo
+# CUARTEL V3 — Estado de integración
 
-## Base recuperada
-- Fuente: `Cuartel-v2.zip` (20.776 bytes).
-- APK de referencia: `Cuartel-APK.zip` (7.594.671 bytes; contiene `app-debug.apk`).
-- Kotlin + Jetpack Compose; namespace/applicationId `com.cuartel.app`; compileSdk 34; minSdk 24; Java 17; Compose BOM 2024.06.00.
-- V2 source files: `Data.kt`, `MainActivity.kt`, `Anim.kt`.
+Fecha de corte: 5 de diciembre de 2026.
 
-## Auditoría confirmada
-- `Data.kt`: clasificación por suma de umbrales de flexiones/sentadillas/plancha; progresión fija; TDEE usa factor basado en nivel.
-- `MainActivity.kt`: prueba V2 en formulario de tres campos; cronómetro de plancha externo; botón “completar serie” suma las reps prescritas sin medirlas; el RIR se pregunta en tres categorías.
-- `ROUTINES["C"]`: incluye `Press militar` dentro de Tirón.
-- `Anim.kt`: animación 2D de dos poses en bucle, no sincronizada con fases reales de repetición.
+## Estado actual
 
-## M0 completado
-- `docs/CUARTEL_V3_PLAN_MAESTRO.md`
-- `docs/BASE_CIENTIFICA_V3.md`
-- Registro de defectos y orden modular.
+**Alpha 4 candidata de código — no certificada como APK.** Se recuperó la base de V2 y se integraron en el árbol de trabajo la evaluación M1, la sesión guiada M2, el primer motor M3, el cálculo/registro nutricional M4 y analítica inicial M5.
 
-## M1 — candidato corregido Alpha 2
-- Introducción actualizada: cinco patrones y sin clasificación global Recluta/Guerrero/Comando.
-- Motor valida coherencia entre patrón y métrica; una prueba de segundos solo corresponde a estabilidad del tronco y no admite RIR.
-- Dolor, mareo y falta de aire inusual quedan diferenciados y requieren revisión; detenerse voluntariamente no se interpreta como incapacidad.
-- La prueba de tracción permite omitir el registro si no hay equipo seguro; queda como `NOT_ASSESSED`, sin inferir capacidad ni progresar.
-- Persistencia por patrón con esquema versionado: decisión, variante probada, recomendación, puntuación, métrica, calidad, RIR, motivo de detención, revisión y fecha.
-- Compatibilidad de lectura con el formato anterior de resultados guardados; los registros antiguos se identifican como incompletos.
-- La recomendación previa se propone al repetir la evaluación; si había alerta de seguridad, no se preselecciona la variante anterior y se muestra advertencia.
-- Pantalla de resultados muestra variante probada, puntuación y recomendación; explica que no modifica automáticamente la rutina heredada.
-- Eliminada la función agregada `levelFrom()` que clasificaba por suma de flexiones, sentadillas y plancha.
-- Motor aislado: **13/13 smoke checks Kotlin aprobados** en este entorno; 14 pruebas JUnit quedan definidas para CI.
-- Versionado histórico M1: versionCode 4, versionName `3.0-alpha2`.
+| Área | Estado de código | Validación real disponible |
+|---|---|---|
+| M0 Auditoría y arquitectura | Documentado | Fuente V2 y paquetes candidatos inspeccionados |
+| M1 Evaluación por patrones | Integrado | Motor Kotlin aislado verificado; falta flujo completo Android |
+| M2 Entrenador de sesión | Integrado | Motor Kotlin aislado verificado; falta Compose/APK/dispositivo |
+| M3 Progresión y recuperación | Primera versión integrada | Smoke tests de reglas puros; falta JUnit/Android y uso prolongado |
+| M4 Nutrición y diario | Primera versión integrada | Cálculo Kotlin aislado; registro UI y persistencia no probados en teléfono |
+| M5 Historial y calendario | Analítica inicial integrada | Motor puro verificado; no es todavía analítica longitudinal completa |
+| M6 Cámara asistida | No implementado | No hay permiso, captura, estimación de pose ni conteo automático |
+| M7 Identidad visual | Ajuste inicial integrado | Revisión visual pendiente en dispositivo y tamaños distintos |
+| M8 Certificación | Pendiente | CI, APK, instalación directa y prueba física aún no comprobadas |
 
-## M1 — primera implementación candidata (Alpha 1)
-- Evaluación secuencial de cinco patrones; la tercera prueba es Plancha y tiene cronómetro integrado de 30 s.
-- Gráficos animados para empuje, sentadilla, plancha, bisagra y tracción.
-- Registro de calidad técnica, RIR aproximado y dolor/malestar.
-- Resultados separados por patrón; la recomendación se calcula respecto de la variante exacta evaluada; dolor o síntomas detienen la evaluación. Se elimina la etiqueta automática “Comando”.
-- Motor de evaluación aislado: `app/src/main/java/com/cuartel/app/domain/Assessment.kt`.
-- Pruebas JUnit: `app/src/test/java/com/cuartel/app/domain/AssessmentEngineTest.kt`.
-- Smoke tests aislados del motor Kotlin: **9/9 aprobados**.
-- Versionado histórico: versionCode 3, versionName `3.0-alpha1`.
-- Script Termux: `build_cuartel.sh`.
-- Prueba guiada de usuario: `docs/PRUEBA_USUARIO_M1.md`.
+## Base técnica
 
-## M2 — entrenador de sesión (candidato en desarrollo)
-- El ejercicio ahora exige confirmar que la persona está lista antes de cada serie.
-- Tempo guiado 2-1-2 con fases de bajada, pausa y subida; cada repetición requiere confirmación manual después del ciclo. No se afirma detección automática del movimiento.
-- Se puede repetir un ciclo si no se completó correctamente o terminar la serie antes del objetivo; solo se contabilizan repeticiones confirmadas.
-- Registro por serie de repeticiones, calidad técnica, RIR y dolor; el RIR se consulta después de cada serie.
-- Descanso cronometrado entre series con confirmación de recuperación; límite máximo de sesión de 75 minutos.
-- Motor `SessionEngine` separado: solo sugiere progresión si todas las series cumplen objetivo, técnica limpia y RIR ≥3; dolor requiere revisión. La progresión no se aplica automáticamente; queda pendiente para M3.
-- Corregida la rutina Tirón: Press militar pasa a Empuje y se añade Pájaros inclinados a Tirón.
-- Motor aislado: **6/6 smoke checks Kotlin aprobados**; 6 pruebas JUnit añadidas para CI.
-- Versión integrada candidata M1+M2: versionCode 5, versionName `3.0-alpha3`.
+- Kotlin + Jetpack Compose, operación offline.
+- `applicationId`: `com.cuartel.app`.
+- `compileSdk 34`, `minSdk 24`, `targetSdk 34`.
+- Java 17, Android Gradle Plugin 8.5.2, Kotlin 1.9.24 y Gradle 8.9 en CI.
+- Almacenamiento local actual: `SharedPreferences`. No afirmar propiedades transaccionales ni migraciones Room.
+- El workflow `.github/workflows/build.yml` ejecuta `testDebugUnitTest assembleDebug` y publica `app-debug.apk` como artefacto.
 
-## Límites de validación
-No hay Gradle ni Android SDK disponibles en este entorno. El motor de evaluación se compiló con `kotlinc` y pasó 13 comprobaciones aisladas; el motor de sesión pasó 6 comprobaciones aisladas. La interfaz Compose, el test runner JUnit, el APK y la persistencia real aún no se han validado con Android SDK/Gradle. La compilación debe ejecutarse en GitHub Actions antes de instalar. No considerar esta Alpha 3 una versión certificada hasta superar compilación y pruebas en dispositivo.
+## Cambios relevantes de Alpha 4
+
+- Progresión individual por ejercicio; exige dos sesiones consecutivas completas, técnica limpia, RIR de al menos 3 y recuperación adecuada para subir un único escalón.
+- Dos sesiones difíciles pueden sugerir reducir una variable; dolor exige revisión; fatiga o recuperación insuficiente bloquean la progresión.
+- Frecuencia inicial configurable de 2 o 3 días, independiente de una clasificación global de fuerza.
+- Rutinas de cuerpo completo; dos días usan una sesión global y tres días alternan tres rutinas. Se sustituyó el remo bajo la cama por remo con mochila y los step-ups sobre silla por zancada atrás asistida.
+- Nutrición con estimación Mifflin-St Jeor, actividad diaria separada de fuerza y proteína de referencia de 1,6 g/kg dentro de rango 1,4–2,0 g/kg.
+- La app no recorta automáticamente las calorías en días de descanso.
+- Registro manual de alimentos y menús requiere confirmación explícita del consumo.
+- Historial local por serie: fecha, sesión, ejercicio, reps objetivo/real, técnica, RIR y dolor; límite de 1.500 eventos.
+- Panel de rendimiento inicial: volumen limpio de siete días, totales por ejercicio, sesiones, series y alertas de dolor. Los intentos parciales se cuentan como sesiones registradas; solo las misiones completadas se suman a la adherencia semanal.
+- Se conserva el esquema de preferencias V2 y se añaden claves nuevas; no se migran datos a Room.
+
+## Verificación que sí se ejecutó en este entorno
+
+- Compilación Kotlin de los motores puros de evaluación, sesión, progresión, nutrición y analítica.
+- Smoke tests manuales del motor puro para progresión tras dos sesiones, bloqueo por recuperación baja, nutrición, analítica y calendario.
+- Revisión estática de nombres de ejercicios y rutinas.
+
+## Lo que no se ha verificado
+
+- No se ejecutó `gradle testDebugUnitTest assembleDebug` en Android SDK.
+- No se generó APK Alpha 4 en este entorno; no se debe instalar sobre V2 todavía.
+- Las pruebas JUnit están definidas, pero no se declara que hayan pasado en el runner Android.
+- Falta abrir el APK directamente desde Android, validar instalación/actualización y revisar cada flujo en el Motorola/teléfono de destino.
+- Falta confirmar persistencia tras cierre, migración de datos V2, rendimiento y diseño responsive.
+- La cámara está deliberadamente ausente en esta candidata.
+
+## Regla de entrega
+
+No reemplazar el APK instalado ni llamar “estable” a Alpha 4 hasta que GitHub Actions pase las pruebas/build, se descargue el APK resultante y se complete la prueba en dispositivo. El usuario debe abrir el APK desde Android; no depender de instalarlo desde Termux.

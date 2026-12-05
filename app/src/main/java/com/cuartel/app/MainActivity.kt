@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -31,6 +35,16 @@ import com.cuartel.app.domain.SessionEngine
 import com.cuartel.app.domain.SessionDecision
 import com.cuartel.app.domain.SetPerformance
 import com.cuartel.app.domain.SetQuality
+import com.cuartel.app.domain.AnalyticsEngine
+import com.cuartel.app.domain.ExerciseSetEvent
+import com.cuartel.app.domain.TechniqueStatus
+import com.cuartel.app.domain.TrainingSessionRecord
+import com.cuartel.app.domain.TrainingSetRecord
+import com.cuartel.app.domain.ExercisePlanState
+import com.cuartel.app.domain.RecoveryStatus
+import com.cuartel.app.domain.TrainingProgressionEngine
+import com.cuartel.app.domain.ProgressionAction
+import com.cuartel.app.domain.TrainingCalendarEngine
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -59,7 +73,10 @@ fun Title(t: String) = Text(
 @Composable
 fun Box2(content: @Composable ColumnScope.() -> Unit) {
     Card(
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, OLIVE.copy(alpha = 0.32f)),
         colors = CardDefaults.cardColors(containerColor = CARD),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
     ) { Column(Modifier.padding(16.dp), content = content) }
 }
@@ -87,8 +104,10 @@ fun Field(label: String, value: String, number: Boolean = true, onChange: (Strin
 @Composable
 fun Bar(label: String, value: Int, target: Int, unit: String) {
     Text("$label: $value / $target $unit", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+    val targetProgress = if (target > 0) (value.toFloat() / target).coerceIn(0f, 1f) else 0f
+    val animatedProgress by animateFloatAsState(targetValue = targetProgress, animationSpec = tween(550), label = "progress-$label")
     LinearProgressIndicator(
-        progress = if (target > 0) (value.toFloat() / target).coerceIn(0f, 1f) else 0f,
+        progress = animatedProgress,
         modifier = Modifier.fillMaxWidth().height(10.dp).padding(top = 3.dp),
         color = if (value > target * 1.1) Color(0xFFD9534F) else ORANGE, trackColor = TRACK
     )
@@ -149,8 +168,14 @@ fun Ficha(store: Store, onDone: () -> Unit) {
     var w by remember { mutableStateOf(store.get("w")) }
     var h by remember { mutableStateOf(store.get("h")) }
     var male by remember { mutableStateOf(store.get("male", "1") == "1") }
-    var goal by remember { mutableIntStateOf(store.get("goal", "2").toIntOrNull() ?: 2) }
-    val ok = alias.isNotBlank() && age.toIntOrNull() != null && w.toDoubleOrNull() != null && h.toDoubleOrNull() != null
+    var goal by remember { mutableIntStateOf(store.get("goal", "2").toIntOrNull()?.coerceIn(0, 2) ?: 2) }
+    var activity by remember { mutableIntStateOf(store.get("activity", "0").toIntOrNull()?.coerceIn(0, 2) ?: 0) }
+    var daysPerWeek by remember { mutableIntStateOf(store.get("days_per_week", "2").toIntOrNull()?.coerceIn(2, 3) ?: 2) }
+    val ageValue = age.toIntOrNull()
+    val weightValue = w.toDoubleOrNull()
+    val heightValue = h.toDoubleOrNull()
+    val ok = alias.isNotBlank() && ageValue != null && ageValue in 18..100 &&
+        weightValue != null && weightValue in 30.0..300.0 && heightValue != null && heightValue in 120.0..230.0
     Page {
         Title("FICHA DE RECLUTAMIENTO")
         Text("Con esto calculamos tus metas de comida.", color = Color.Gray)
@@ -164,12 +189,27 @@ fun Ficha(store: Store, onDone: () -> Unit) {
         }
         Text("¿Cuál es tu objetivo?", fontWeight = FontWeight.Bold)
         GOAL_HELP.forEachIndexed { i, l -> Opt(l, goal == i, Modifier.fillMaxWidth()) { goal = i } }
+        Title("ACTIVIDAD FUERA DEL ENTRENAMIENTO")
+        Text("No confundimos tu nivel de fuerza con cuánto te mueves durante el día.", color = Color.Gray)
+        Opt("Baja · muchas horas sentado", activity == 0, Modifier.fillMaxWidth()) { activity = 0 }
+        Opt("Ligera · caminatas y movimiento habitual", activity == 1, Modifier.fillMaxWidth()) { activity = 1 }
+        Opt("Moderada · trabajo activo o caminatas frecuentes", activity == 2, Modifier.fillMaxWidth()) { activity = 2 }
+        Title("DÍAS DISPONIBLES PARA ENTRENAR")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Opt("2 días", daysPerWeek == 2, Modifier.weight(1f)) { daysPerWeek = 2 }
+            Opt("3 días", daysPerWeek == 3, Modifier.weight(1f)) { daysPerWeek = 3 }
+        }
+        Text("Empezaremos con esta frecuencia y la ajustaremos según recuperación y sesiones reales.", color = Color.Gray)
+        if (!ok && (age.isNotBlank() || w.isNotBlank() || h.isNotBlank())) {
+            Text("Usa edad de 18–100 años, peso de 30–300 kg y altura de 120–230 cm para esta estimación general.", color = ORANGE)
+        }
         Spacer(Modifier.height(16.dp))
         Button(
             enabled = ok, modifier = Modifier.fillMaxWidth().height(56.dp),
             onClick = {
                 store.put("alias", alias.trim()); store.put("age", age); store.put("w", w); store.put("h", h)
                 store.put("male", if (male) "1" else "0"); store.put("goal", goal.toString())
+                store.put("activity", activity.toString()); store.put("days_per_week", daysPerWeek.toString())
                 onDone()
             }
         ) { Text("CONTINUAR", fontWeight = FontWeight.Black) }
@@ -420,11 +460,11 @@ fun Resultado(store: Store, onDone: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         Box2 {
             Text("PLAN INICIAL", color = ORANGE, fontWeight = FontWeight.Black)
-            Text("Hasta 3 días semanales como punto de partida conservador. La frecuencia y la carga se ajustarán con el rendimiento y la recuperación.")
+            Text("La ficha define 2 o 3 días disponibles. La frecuencia se mantiene independiente de los resultados de fuerza y se revisa con la recuperación.")
             Text("RESULTADOS POR PATRÓN", color = ORANGE, fontWeight = FontWeight.Black)
             assessmentSummaries.forEach { Text("• $it", modifier = Modifier.padding(vertical = 4.dp)) }
-            Text("Las recomendaciones no cambian automáticamente la rutina heredada. Esa conexión se implementará en los módulos de sesión y progresión.", color = Color.Gray)
-            Text("Las metas nutricionales heredadas de V2 siguen en revisión y no deben interpretarse como prescripción definitiva.", color = Color.Gray)
+            Text("La dificultad de cada ejercicio se ajustará por separado con datos de sesiones reales. Una recomendación de evaluación no sube por sí sola toda la rutina.", color = Color.Gray)
+            Text("Las metas de comida son estimaciones iniciales según actividad diaria y objetivo; se revisan con la evolución real.", color = Color.Gray)
         }
         Spacer(Modifier.height(16.dp))
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth().height(60.dp)) {
@@ -437,18 +477,31 @@ fun Resultado(store: Store, onDone: () -> Unit) {
 fun Main(store: Store, go: (String) -> Unit) {
     val prof = remember { loadProfile(store) }
     val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
-    val planned = routineFor(prof.level, dow)
+    val savedReplanDate = store.get("replanned_date")
+    val savedReplanRoutine = store.get("replanned_routine")
+    val planned = if (savedReplanDate == today() && savedReplanRoutine in ROUTINES.keys) savedReplanRoutine
+        else routineFor(prof.daysPerWeek, dow)
     var tab by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf("home") }
     var rk by remember { mutableStateOf(planned ?: "A") }
     var total by remember { mutableIntStateOf(0) }
     var msgs by remember { mutableStateOf(listOf<String>()) }
+    var missionCompleted by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = BG,
+        topBar = {
+            Surface(color = Color(0xFF121813), tonalElevation = 2.dp) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("CUARTEL", color = ORANGE, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("SISTEMA DE ENTRENAMIENTO · OFFLINE", color = OLIVE, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
         bottomBar = {
             if (screen != "exec") NavigationBar(containerColor = Color(0xFF111311)) {
-                listOf("🎯" to "Misión", "🍽" to "Hoy", "📖" to "Guía", "👤" to "Perfil")
+                listOf("🎯" to "Misión", "🍽" to "Hoy", "📈" to "Progreso", "📖" to "Guía", "👤" to "Perfil")
                     .forEachIndexed { i, (em, l) ->
                         NavigationBarItem(
                             selected = tab == i, onClick = { tab = i },
@@ -463,17 +516,22 @@ fun Main(store: Store, go: (String) -> Unit) {
                 0 -> when (screen) {
                     "home" -> Home(store, prof, rk, planned, { rk = it }) { screen = "brief" }
                     "brief" -> Brief(rk, store, prof, { screen = "home" }) { screen = "exec" }
-                    "exec" -> Exec(ROUTINES.getValue(rk).second, store, prof) { t, m ->
-                        total = t; msgs = m; screen = "debrief"
+                    "exec" -> Exec(ROUTINES.getValue(rk).second, store, prof) { t, m, completed ->
+                        total = t; msgs = m; missionCompleted = completed; screen = "debrief"
                     }
-                    else -> Debrief(total, msgs) { feel ->
-                        store.putSet("days", store.getSet("days") + today())
+                    else -> Debrief(total, msgs, missionCompleted) { feel ->
+                        if (missionCompleted) store.putSet("days", store.getSet("days") + today())
                         store.put("feel_" + today(), feel.toString())
+                        if (store.get("replanned_date") == today()) {
+                            store.put("replanned_date", "")
+                            store.put("replanned_routine", "")
+                        }
                         screen = "home"
                     }
                 }
                 1 -> Hoy(store, prof, planned != null)
-                2 -> Guia(prof)
+                2 -> Progreso(store, prof)
+                3 -> Guia(prof)
                 else -> Perfil(prof, go)
             }
         }
@@ -484,6 +542,11 @@ fun Main(store: Store, go: (String) -> Unit) {
 fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (String) -> Unit, onStart: () -> Unit) {
     val days = store.getSet("days")
     val doneToday = today() in days
+    var readiness by remember { mutableIntStateOf(store.get("readiness_${today()}", "3").toIntOrNull()?.coerceIn(1, 5) ?: 3) }
+    var soreness by remember { mutableIntStateOf(store.get("soreness_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
+    var fatigue by remember { mutableIntStateOf(store.get("fatigue_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
+    var painToday by remember { mutableStateOf(store.get("pain_${today()}", "0") == "1") }
+    val readyToTrain = readiness > 1 && soreness < 5 && fatigue < 5 && !painToday
     val week = remember {
         (6 downTo 0).map { i ->
             val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -i)
@@ -492,7 +555,7 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
     }
     Page {
         Text("Buenas, ${prof.alias}", fontSize = 26.sp, fontWeight = FontWeight.Black)
-        Text("ESTADO · ${LEVELS[prof.level].uppercase()}", color = ORANGE, fontWeight = FontWeight.Bold)
+        Text("ESTADO · BASE OPERATIVA  //  FRECUENCIA ${prof.daysPerWeek} DÍAS", color = ORANGE, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
         Box2 {
             Text(
@@ -506,20 +569,41 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
         }
         Spacer(Modifier.height(8.dp))
         Button(
-            onClick = onStart, modifier = Modifier.fillMaxWidth().height(110.dp),
-            shape = MaterialTheme.shapes.large
+            onClick = onStart, enabled = readyToTrain,
+            modifier = Modifier.fillMaxWidth().height(110.dp), shape = MaterialTheme.shapes.large
         ) {
             Text(
-                (if (planned == null) "ENTRENAR IGUAL\n" else "INICIAR MISIÓN\n") + ROUTINES.getValue(rk).first,
-                fontSize = 26.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
+                (if (!readyToTrain) "DESCANSO RECOMENDADO\n" else if (planned == null) "ENTRENAR IGUAL\n" else "INICIAR MISIÓN\n") + ROUTINES.getValue(rk).first,
+                fontSize = 23.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
             )
         }
+        if (!readyToTrain) Text("No inicies una sesión exigente con preparación muy baja, fatiga/molestias intensas o dolor declarado.", color = ORANGE, fontWeight = FontWeight.Bold)
         Row(
-            Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Rutina:")
             ROUTINES.forEach { (k, v) -> Opt(v.first, rk == k) { onPick(k) } }
+        }
+        Title("CONTROL DE RECUPERACIÓN")
+        Box2 {
+            Text("Antes de subir dificultad, registra cómo llegas hoy. Es una autoevaluación, no un diagnóstico.", color = Color.Gray)
+            Text("Preparación general", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                (1..5).forEach { v -> Opt("$v", readiness == v) { readiness = v; store.put("readiness_${today()}", v.toString()) } }
+            }
+            Text("Molestia muscular / agujetas", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                (0..5).forEach { v -> Opt("$v", soreness == v) { soreness = v; store.put("soreness_${today()}", v.toString()) } }
+            }
+            Text("Fatiga general", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                (0..5).forEach { v -> Opt("$v", fatigue == v) { fatigue = v; store.put("fatigue_${today()}", v.toString()) } }
+            }
+            Opt("Tengo dolor hoy", painToday, Modifier.fillMaxWidth()) {
+                painToday = !painToday; store.put("pain_${today()}", if (painToday) "1" else "0")
+            }
+            Text("Preparación: 1 muy baja–5 alta. Molestia y fatiga: 0 ninguna–5 intensa. Con dolor, detén la sesión.", color = Color.Gray, fontSize = 12.sp)
         }
         Title("ESTA SEMANA")
         Row(
@@ -545,12 +629,13 @@ fun Brief(rk: String, store: Store, prof: Profile, onBack: () -> Unit, onGo: () 
     val exs = names.map { n -> EXS.first { it.name == n } }
     Page {
         Title("BRIEFING: $title")
+        Text("La prescripción se adapta por ejercicio. No se sube la dificultad por un rango global.", color = Color.Gray)
         exs.forEach { ex ->
-            val p = progOf(store, ex.name, prof.level)
+            val p = progOf(store, ex.name, 0)
             Box2 {
                 Text(ex.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("${p.sets} series x ${p.reps} reps · descanso ${p.rest} s · ${LEVELS[p.level]}", color = ORANGE)
-                Text(ex.levels[p.level])
+                Text("${p.sets} series x ${p.reps} reps · descanso ${p.rest} s · variante ${p.level + 1}", color = ORANGE)
+                Text(ex.levels[p.level.coerceIn(ex.levels.indices)])
             }
         }
         Text("Necesitas: " + exs.map { it.equip }.distinct().joinToString(", "), fontWeight = FontWeight.Bold)
@@ -563,7 +648,7 @@ fun Brief(rk: String, store: Store, prof: Profile, onBack: () -> Unit, onGo: () 
 }
 
 @Composable
-fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<String>) -> Unit) {
+fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<String>, Boolean) -> Unit) {
     val maxSessionSeconds = 75 * 60
     val phases = listOf("BAJA" to 2, "PAUSA" to 1, "SUBE" to 2)
     var ei by remember { mutableIntStateOf(0) }
@@ -578,11 +663,13 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
     var rir by remember { mutableStateOf<Int?>(null) }
     var painReported by remember { mutableStateOf(false) }
     var total by remember { mutableIntStateOf(0) }
+    var missionCompleted by remember { mutableStateOf(false) }
+    val sessionId = remember { System.currentTimeMillis().toString() }
     val msgs = remember { mutableStateListOf<String>() }
     val sessionSets = remember(ei) { mutableStateListOf<SetPerformance>() }
 
     val ex = EXS.first { it.name == names[ei] }
-    val prog = progOf(store, ex.name, prof.level)
+    val prog = progOf(store, ex.name, 0)
 
     LaunchedEffect(sessionSeconds, stage) {
         if (stage != "timeout" && sessionSeconds < maxSessionSeconds) {
@@ -615,13 +702,50 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
         }
     }
 
-    fun finishMission() = onFinish(total, msgs.toList())
+    fun finishMission() = onFinish(total, msgs.toList(), missionCompleted)
+
+    fun evaluateLongitudinalProgression(): com.cuartel.app.domain.ProgressionDecision {
+        val events = AnalyticsEngine.decode(store.get("training_history"))
+            .filter { it.exercise == ex.name }
+        val sessions = events.groupBy { it.sessionId }.entries
+            .sortedBy { it.key.toLongOrNull() ?: 0L }
+            .takeLast(2)
+            .map { (id, rows) ->
+                TrainingSessionRecord(id, rows.first().date, rows.map {
+                    TrainingSetRecord(it.plannedReps, it.actualReps, it.technique, it.rir, it.pain)
+                })
+            }
+        val recovery = RecoveryStatus(
+            readiness = store.get("readiness_${today()}", "3").toIntOrNull()?.coerceIn(1, 5) ?: 3,
+            soreness = store.get("soreness_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2,
+            fatigue = store.get("fatigue_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2,
+            pain = false
+        )
+        val current = ExercisePlanState(prog.level, prog.sets, prog.reps, prog.rest.coerceIn(30, 300))
+        val decision = TrainingProgressionEngine.evaluate(current, sessions, recovery, ex.levels.lastIndex)
+        if (decision.action == ProgressionAction.PROGRESS || decision.action == ProgressionAction.REGRESS) {
+            store.put("p_${ex.name}", Prog(
+                decision.nextPlan.targetReps, decision.nextPlan.sets, decision.nextPlan.restSeconds,
+                prog.tempo, decision.nextPlan.variationIndex
+            ).enc())
+        }
+        store.put("progression_${ex.name}", decision.action.name + "|" + decision.reason)
+        return decision
+    }
 
     fun saveSet() {
         val recordedQuality = quality ?: SetQuality.INVALID
         val set = SetPerformance(prog.reps, repCount, recordedQuality, rir, painReported)
         sessionSets.add(set)
         total += repCount
+        val technique = when (recordedQuality) {
+            SetQuality.CLEAN -> TechniqueStatus.CLEAN
+            SetQuality.COMPENSATION -> TechniqueStatus.COMPENSATION
+            SetQuality.INVALID -> TechniqueStatus.INVALID
+        }
+        store.appendLine("training_history", AnalyticsEngine.encode(ExerciseSetEvent(
+            today(), sessionId, ex.name, prog.reps, repCount, technique, rir, painReported
+        )))
         store.put(
             "session_${today()}_${ex.name}",
             sessionSets.joinToString(";") { item ->
@@ -630,9 +754,9 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
         )
 
         if (painReported) {
-            val result = SessionEngine.evaluate(sessionSets)
-            store.put("session_decision_${today()}_${ex.name}", result.decision.name)
-            msgs.add("${ex.name}: revisión necesaria por dolor. Se detuvo la sesión.")
+            store.put("session_decision_${today()}_${ex.name}", SessionDecision.REVIEW.name)
+            val decision = evaluateLongitudinalProgression()
+            msgs.add("${ex.name}: ${decision.reason}")
             stage = "timeout"
             return
         }
@@ -649,16 +773,13 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
             return
         }
 
-        val result = SessionEngine.evaluate(sessionSets)
-        store.put("session_decision_${today()}_${ex.name}", result.decision.name)
-        if (result.decision == SessionDecision.READY_TO_PROGRESS) {
-            store.put("pending_progression_${ex.name}", today())
-            msgs.add("${ex.name}: objetivo completado con técnica y margen suficientes; candidato a progresión gradual.")
-        } else {
-            msgs.add("${ex.name}: ${result.explanation}")
-        }
+        val sessionResult = SessionEngine.evaluate(sessionSets)
+        store.put("session_decision_${today()}_${ex.name}", sessionResult.decision.name)
+        val progression = evaluateLongitudinalProgression()
+        msgs.add("${ex.name}: ${progression.reason}")
 
         if (ei + 1 >= names.size) {
+            missionCompleted = true
             finishMission()
         } else {
             ei++
@@ -681,7 +802,7 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), color = ORANGE, trackColor = TRACK
         )
         Text(ex.name.uppercase(), fontSize = 26.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        Text("${LEVELS[prog.level]} · ${ex.levels[prog.level]}", color = ORANGE, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("VARIANTE ${prog.level + 1}/${ex.levels.size} · ${ex.levels[prog.level.coerceIn(ex.levels.indices)]}", color = ORANGE, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Box2 {
             ExAnim(ex.name, Modifier.fillMaxWidth(0.85f).align(Alignment.CenterHorizontally))
             ex.steps.forEachIndexed { i, line -> Text("${i + 1}. $line", modifier = Modifier.padding(top = 4.dp)) }
@@ -746,12 +867,14 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
 }
 
 @Composable
-fun Debrief(total: Int, msgs: List<String>, onDone: (Int) -> Unit) {
+fun Debrief(total: Int, msgs: List<String>, missionCompleted: Boolean, onDone: (Int) -> Unit) {
     var feel by remember { mutableIntStateOf(0) }
     Page {
         Title("DEBRIEFING")
         Text("Hoy confirmaste $total repeticiones con el tempo guiado.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        if (msgs.any { it.contains("candidato a progresión") }) Text("🏅 Hay un ejercicio candidato a progresión; el ajuste se revisará en el módulo de planificación.", fontSize = 16.sp, color = ORANGE)
+        if (missionCompleted) Text("MISIÓN COMPLETADA", color = ORANGE, fontWeight = FontWeight.Black)
+        else Text("REGISTRO PARCIAL · No cuenta como misión semanal completa. Se conservan solo las series que confirmaste.", color = ORANGE, fontWeight = FontWeight.Bold)
+        Text("La progresión se evalúa por ejercicio y requiere historial suficiente; completar una sola sesión no aumenta automáticamente la dificultad.", color = Color.Gray)
         Spacer(Modifier.height(8.dp))
         msgs.forEach { Text("• $it") }
         Spacer(Modifier.height(16.dp))
@@ -763,7 +886,7 @@ fun Debrief(total: Int, msgs: List<String>, onDone: (Int) -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         Button(onClick = { onDone(feel) }, modifier = Modifier.fillMaxWidth().height(60.dp)) {
-            Text("FINALIZAR MISIÓN", fontSize = 18.sp, fontWeight = FontWeight.Black)
+            Text(if (missionCompleted) "FINALIZAR MISIÓN" else "GUARDAR REGISTRO PARCIAL", fontSize = 18.sp, fontWeight = FontWeight.Black)
         }
     }
 }
@@ -780,12 +903,14 @@ fun encLog(m: Map<String, Int>) = m.filter { it.value > 0 }.entries.joinToString
 @Composable
 fun Hoy(store: Store, prof: Profile, training: Boolean) {
     val base = targets(prof)
-    val t = if (training) base else base.copy(kcal = (base.kcal * 0.92).roundToInt())
+    val t = base
     var log by remember { mutableStateOf(parseLog(store.get("log:" + today()))) }
     var eaten by remember { mutableStateOf(store.getSet("meals:" + today())) }
     var shift by remember { mutableIntStateOf(0) }
     var emergency by remember { mutableStateOf(false) }
     var cat by remember { mutableIntStateOf(0) }
+    var selectedFoodName by remember { mutableStateOf("") }
+    var pendingQuantity by remember { mutableIntStateOf(1) }
 
     fun bump(name: String, d: Int) {
         val n = ((log[name] ?: 0) + d).coerceAtLeast(0)
@@ -809,8 +934,8 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
             fontSize = 22.sp, fontWeight = FontWeight.Black, color = ORANGE
         )
         Text(
-            if (training) "Come bien para rendir y recuperarte. Tu meta es la de siempre."
-            else "Mismo nivel de proteína, un poco menos de energía.",
+            if (training) "Come para rendir y recuperarte. La meta se estima por tu actividad habitual, no por una etiqueta de fuerza."
+            else "La recuperación también consume energía. No reducimos calorías automáticamente por ser día de descanso.",
             color = Color.Gray
         )
         Box2 {
@@ -821,6 +946,7 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
         }
 
         Title("MENÚ SUGERIDO: ${menu.title}")
+        Text("Esto es una propuesta, no un registro. Confirma solo lo que realmente consumiste.", color = Color.Gray)
         menu.meals.forEach { ml ->
             val key = menu.title + ":" + ml.name
             val on = key in eaten
@@ -838,7 +964,7 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
                 else Button(onClick = {
                     ml.items.forEach { (n, q) -> bump(n, q) }
                     eaten = eaten + key; store.putSet("meals:" + today(), eaten)
-                }) { Text("Lo comí") }
+                }) { Text("CONFIRMO QUE LO CONSUMÍ") }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -846,8 +972,8 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
             Opt("Sin presupuesto", emergency) { emergency = !emergency }
         }
 
-        Title("¿COMISTE OTRA COSA?")
-        Text("Toca + por cada porción. Los $ indican el costo.", color = Color.Gray)
+        Title("REGISTRAR OTRA COMIDA")
+        Text("Primero selecciona el alimento, ajusta la cantidad y confirma el consumo real. Los $ son referencias de costo, no precios exactos.", color = Color.Gray)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CATS.forEachIndexed { i, c -> Opt(c, cat == i) { cat = i } }
         }
@@ -856,19 +982,136 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(f.name + "  " + cost(f.cost), fontWeight = FontWeight.Bold)
-                    Text("${f.unit} · ${f.kcal} kcal · ${f.prot} g prot", fontSize = 12.sp, color = Color.Gray)
+                    Text("${f.unit} · ${f.kcal} kcal · ${f.prot} g prot · registrado: $q", fontSize = 12.sp, color = Color.Gray)
+                    if (q > 0) Text("Ya registraste $q porción(es) hoy. Añade solo lo que consumiste adicionalmente y que no esté incluido en un menú confirmado.", fontSize = 11.sp, color = ORANGE)
                 }
-                OutlinedButton(
-                    onClick = { bump(f.name, -1) }, enabled = q > 0,
-                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(42.dp)
-                ) { Text("−", fontSize = 20.sp) }
-                Text("$q", fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.width(34.dp))
-                Button(
-                    onClick = { bump(f.name, 1) },
-                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(42.dp)
-                ) { Text("+", fontSize = 20.sp) }
+                OutlinedButton(onClick = { selectedFoodName = f.name; pendingQuantity = 1 }) { Text("Seleccionar") }
             }
         }
+        val pendingFood = FOODS.firstOrNull { it.name == selectedFoodName }
+        if (pendingFood != null) Box2 {
+            Text("CONFIRMACIÓN DE CONSUMO", color = ORANGE, fontWeight = FontWeight.Black)
+            Text("${pendingQuantity} × ${pendingFood.name} (${pendingFood.unit})")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { pendingQuantity = (pendingQuantity - 1).coerceAtLeast(1) }, enabled = pendingQuantity > 1) { Text("−") }
+                Text("$pendingQuantity", fontSize = 20.sp, fontWeight = FontWeight.Black)
+                OutlinedButton(onClick = { pendingQuantity = (pendingQuantity + 1).coerceAtMost(20) }, enabled = pendingQuantity < 20) { Text("+") }
+            }
+            Button(onClick = {
+                bump(pendingFood.name, pendingQuantity)
+                selectedFoodName = ""; pendingQuantity = 1
+            }, modifier = Modifier.fillMaxWidth()) { Text("CONFIRMO QUE SÍ LO CONSUMÍ") }
+            TextButton(onClick = { selectedFoodName = ""; pendingQuantity = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+        }
+    }
+}
+
+// ---------- Historial, analítica y calendario ----------
+@Composable
+fun Progreso(store: Store, prof: Profile) {
+    val events = remember { AnalyticsEngine.decode(store.get("training_history")) }
+    val recentStart = remember {
+        val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -6); fmtDate(c)
+    }
+    val week = AnalyticsEngine.summarize(events, recentStart)
+    val all = AnalyticsEngine.summarize(events)
+    val todayCalendar = Calendar.getInstance()
+    val todayDow = todayCalendar.get(Calendar.DAY_OF_WEEK)
+    val dayNames = mapOf(
+        Calendar.SUNDAY to "DOM", Calendar.MONDAY to "LUN", Calendar.TUESDAY to "MAR",
+        Calendar.WEDNESDAY to "MIÉ", Calendar.THURSDAY to "JUE", Calendar.FRIDAY to "VIE",
+        Calendar.SATURDAY to "SÁB"
+    )
+    var savedReplanDate by remember { mutableStateOf(store.get("replanned_date")) }
+    var savedReplanRoutine by remember { mutableStateOf(store.get("replanned_routine")) }
+    val nextPlan = remember(today(), prof.daysPerWeek, events.size) {
+        val candidate = todayCalendar.clone() as Calendar
+        var found: Pair<String, String>? = null
+        for (offset in 1..14) {
+            candidate.add(Calendar.DAY_OF_YEAR, 1)
+            val code = TrainingCalendarEngine.routineFor(prof.daysPerWeek, candidate.get(Calendar.DAY_OF_WEEK))
+            val date = fmtDate(candidate)
+            if (code != null && date !in store.getSet("days")) {
+                found = date to code
+                break
+            }
+        }
+        found
+    }
+    Page {
+        Title("CENTRO DE RENDIMIENTO")
+        Text("Solo se cuentan registros guardados. Las repeticiones limpias se separan de las que tuvieron compensaciones o dolor.", color = Color.Gray)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = CARD)) {
+                Column(Modifier.padding(12.dp)) { Text("SESIONES · 7 DÍAS", color = Color.Gray, fontSize = 12.sp); Text("${week.sessionCount}", fontSize = 30.sp, fontWeight = FontWeight.Black, color = ORANGE) }
+            }
+            Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = CARD)) {
+                Column(Modifier.padding(12.dp)) { Text("REPS LIMPIAS", color = Color.Gray, fontSize = 12.sp); Text("${week.validReps}", fontSize = 30.sp, fontWeight = FontWeight.Black, color = ORANGE) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = CARD)) {
+                Column(Modifier.padding(12.dp)) { Text("SERIES REGISTRADAS", color = Color.Gray, fontSize = 12.sp); Text("${week.setCount}", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+            }
+            Card(modifier = Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = CARD)) {
+                Column(Modifier.padding(12.dp)) { Text("ALERTAS DE DOLOR", color = Color.Gray, fontSize = 12.sp); Text("${week.painFlags}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = if (week.painFlags > 0) ORANGE else Color.White) }
+            }
+        }
+        Title("VOLUMEN LIMPIO · ÚLTIMOS 7 DÍAS")
+        val dayTotals = (6 downTo 0).map { offset ->
+            val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -offset)
+            val date = fmtDate(c)
+            val count = events.filter { it.date == date && it.technique == TechniqueStatus.CLEAN && !it.pain }.sumOf { it.actualReps }
+            date to count
+        }
+        val maxReps = (dayTotals.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+        dayTotals.forEach { (date, reps) ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Text(date.takeLast(5), modifier = Modifier.width(54.dp), color = Color.Gray)
+                LinearProgressIndicator(
+                    progress = reps.toFloat() / maxReps,
+                    modifier = Modifier.weight(1f).height(10.dp), color = ORANGE, trackColor = TRACK
+                )
+                Text("$reps", modifier = Modifier.width(42.dp), textAlign = TextAlign.End, fontWeight = FontWeight.Bold)
+            }
+        }
+        Title("RENDIMIENTO POR EJERCICIO")
+        if (all.byExercise.isEmpty()) {
+            Box2 { Text("Todavía no hay sesiones registradas. Completa una misión para comenzar tu historial.") }
+        } else {
+            all.byExercise.forEach { (name, reps) ->
+                val decision = store.get("progression_$name").substringBefore('|')
+                Box2 {
+                    Text(name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("$reps repeticiones técnicamente limpias", color = ORANGE)
+                    if (decision.isNotBlank()) Text("Última revisión del motor: $decision", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        }
+        Title("CALENDARIO OPERATIVO")
+        Text("Frecuencia elegida: ${prof.daysPerWeek} días por semana. El rango de fuerza no cambia esta frecuencia.", color = Color.Gray)
+        val weekPlan = TrainingCalendarEngine.week(todayDow, prof.daysPerWeek)
+        weekPlan.forEach { day ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(dayNames[day.dayOfWeek] ?: "DÍA", color = ORANGE, fontWeight = FontWeight.Black, modifier = Modifier.width(48.dp))
+                Text(day.label)
+            }
+        }
+        OutlinedButton(onClick = {
+            nextPlan?.let { (date, code) ->
+                store.put("replanned_date", date)
+                store.put("replanned_routine", code)
+                savedReplanDate = date
+                savedReplanRoutine = code
+            }
+        }, modifier = Modifier.fillMaxWidth(), enabled = nextPlan != null) {
+            Text("GUARDAR FECHA DE PRÓXIMA MISIÓN")
+        }
+        if (savedReplanDate.isNotBlank() && savedReplanRoutine in ROUTINES.keys) {
+            Text("Próxima misión guardada: $savedReplanDate · ${ROUTINES.getValue(savedReplanRoutine).first}. Se mostrará en Inicio ese día.", color = ORANGE)
+        }
+        Text("Esta programación es una fecha de recordatorio; revisa tu recuperación el mismo día antes de entrenar.", color = Color.Gray, fontSize = 12.sp)
+        Text("Las barras muestran repeticiones limpias confirmadas manualmente; no son mediciones de cámara.", color = Color.Gray, fontSize = 12.sp)
     }
 }
 
@@ -884,14 +1127,15 @@ fun Guia(prof: Profile) {
         Box2 {
             Text("${t.kcal} kcal al día", fontSize = 28.sp, fontWeight = FontWeight.Black, color = ORANGE)
             Text(
-                "Es la energía que necesitas hoy con tu peso, tu nivel (${LEVELS[prof.level]}) y tu objetivo (${GOALS[prof.goal].lowercase()}). " +
-                    "Aquí no pesas nada: usas tu mano y tazas."
+                "Es una estimación inicial según tu peso, edad, actividad diaria y objetivo (${GOALS[prof.goal].lowercase()}). " +
+                    "No es una medición exacta: contrástala con la tendencia de peso, energía y rendimiento. Aquí no pesas nada: usas tu mano y tazas."
             )
         }
         Title("LAS TRES MEDIDAS")
         Box2 {
             Text("🖐 PROTEÍNA: $palmas palmas al día (${t.prot} g)", fontWeight = FontWeight.Black)
             Text("1 palma ≈ 3 huevos, o 1 presa de pollo, o 1 filete del tamaño de tu mano, o 1 lata de atún.")
+            Text("Rango de referencia: 1,4–2,0 g/kg/día; esta pantalla usa 1,6 g/kg como punto inicial, no como obligación rígida.", color = Color.Gray)
             Text("Sirve para construir y reparar músculo.", color = Color.Gray)
         }
         Box2 {
@@ -925,9 +1169,13 @@ fun Guia(prof: Profile) {
                 "Mancuernas → botellas con arena en una bolsa bien amarrada."
             ).forEach { Text("• $it", modifier = Modifier.padding(vertical = 3.dp)) }
         }
+        Title("CÁMARA ASISTIDA · DESARROLLO PENDIENTE")
+        Box2 {
+            Text("La cámara será opcional. Esta versión no analiza postura ni cuenta repeticiones automáticamente; usa el registro manual y no atribuyas precisión a una función que aún no está certificada.", color = Color.Gray)
+        }
         Title("BEBIDAS")
         Box2 {
-            Text("Toma 8 vasos de agua al día. El café negro y el agua son gratis en calorías.")
+            Text("Ajusta el agua al calor, sudor y sed; no necesitas forzar una cifra idéntica todos los días. El café negro y el agua aportan pocas o ninguna caloría.")
             Text("La gaseosa y el jugo con azúcar suman 100 a 120 kcal por vaso sin darte proteína: mejor evitarlos.", color = Color.Gray)
         }
     }
@@ -939,7 +1187,7 @@ fun Perfil(prof: Profile, go: (String) -> Unit) {
         Title("PERFIL")
         Box2 {
             Text(prof.alias, fontSize = 24.sp, fontWeight = FontWeight.Black)
-            Text("Estado: ${LEVELS[prof.level]}", color = ORANGE, fontWeight = FontWeight.Bold)
+            Text("Frecuencia: ${prof.daysPerWeek} días · Actividad diaria: ${listOf("baja", "ligera", "moderada")[prof.activity.coerceIn(0, 2)]}", color = ORANGE, fontWeight = FontWeight.Bold)
             Text("${prof.age} años · ${prof.w} kg · ${prof.h} cm · ${if (prof.male) "hombre" else "mujer"}")
             Text("Objetivo: ${GOALS[prof.goal].lowercase()}")
         }
@@ -947,7 +1195,7 @@ fun Perfil(prof: Profile, go: (String) -> Unit) {
         Button(onClick = { go("ficha") }, modifier = Modifier.fillMaxWidth()) { Text("Actualizar mis datos") }
         OutlinedButton(onClick = { go("pruebas") }, modifier = Modifier.fillMaxWidth()) { Text("Repetir evaluación física") }
         Text(
-            "Todo se guarda en tu teléfono. La app no usa internet.",
+            "La app conserva los registros en este teléfono. Las calorías son estimaciones iniciales y se deben ajustar con la evolución real.",
             color = Color.Gray, modifier = Modifier.padding(top = 16.dp)
         )
     }

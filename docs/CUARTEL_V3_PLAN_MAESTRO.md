@@ -4,6 +4,23 @@
 **Principio rector:** ciencia del ejercicio + presupuesto real + adherencia sostenible.
 **Estética:** programa de defensa civil / consola nuclear retro; agresiva y humorística, pero nunca humillante ni médicamente irresponsable.
 
+
+## Estado de ejecución — Alpha 4 candidata (5 de diciembre de 2026)
+
+| Módulo | Estado | Alcance demostrado en el código actual |
+|---|---|---|
+| M0 | Completado como auditoría/documentación | V2 auditada; defectos y plan registrados |
+| M1 | Integrado como candidato | Evaluación secuencial de cinco patrones, seguridad y persistencia por patrón |
+| M2 | Integrado como candidato | Tempo guiado, confirmación manual, registro técnico/RIR/dolor y descansos |
+| M3 | Primera versión integrada | Progresión por ejercicio tras dos sesiones sólidas, recuperación y programación semanal 2/3 días |
+| M4 | Primera versión integrada | Estimación de energía, actividad diaria, proteína en rango y confirmación de consumo |
+| M5 | Parcial | Historial por serie, métricas iniciales y calendario/recordatorio; faltan tendencias y alertas longitudinales |
+| M6 | Pendiente | Sin cámara ni análisis automático |
+| M7 | Parcial | Paleta y tarjetas ajustadas; falta QA visual en dispositivo |
+| M8 | Pendiente | Build Android, tests en CI, instalación y regresión física |
+
+La etiqueta Alpha 4 describe **código candidato**, no un APK probado. La compilación Android, el runner JUnit, la actualización desde V2 y la prueba en teléfono siguen sin evidencia en este punto.
+
 ## Diagnóstico de V2
 
 1. La clasificación Recluta/Guerrero/Comando se deriva de tres cifras (flexiones, sentadillas y plancha) con umbrales arbitrarios y suma puntos entre capacidades no equivalentes.
@@ -35,21 +52,21 @@
 - Registro de defectos, decisiones, evidencia y plan modular.
 - Sin tocar datos del usuario ni declarar V2 certificada.
 
-### M1 — Perfil, seguridad y evaluación inicial (candidato Alpha 2; compilación Android pendiente)
+### M1 — Perfil, seguridad y evaluación inicial (integrado en código candidato Alpha 2/Alpha 3; Android pendiente)
 - Perfil ampliado: edad, peso, altura, objetivo, experiencia real, días disponibles, tiempo por sesión, equipo, limitaciones/dolor y presupuesto alimentario.
 - Pruebas individuales, una por pantalla y con instrucciones, animación/diagrama, errores comunes, criterio de parada y temporizador cuando corresponda.
-- Evaluación por patrón: empuje horizontal/vertical, sentadilla, bisagra de cadera, tracción y estabilidad del tronco.
+- Evaluación por patrón implementada: empuje horizontal, sentadilla, bisagra de cadera, tracción horizontal y estabilidad del tronco. Empuje/tracción vertical quedan para ampliación futura.
 - Resultado como decisión por movimiento (bajar dificultad, mantener, probar un escalón superior o revisión) + confianza de la medición; sin título global engañoso.
 - Repetición de evaluación con intervalo y condiciones comparables.
 
-### M2 — Biblioteca técnica y entrenador de sesión (candidato Alpha 3; compilación Android pendiente)
+### M2 — Biblioteca técnica y entrenador de sesión (integrado en código candidato Alpha 3/Alpha 4; Android pendiente)
 - Catálogo con regresiones/progresiones, equipo alternativo, rango, respiración, errores y contraindicaciones prácticas.
 - Máquina de estados: preparación → demostración → listo → fase excéntrica → pausa → concéntrica → pausa → descanso → confirmación de esfuerzo → siguiente serie.
 - Metrónomo/guía visual sincronizada, tempo configurable y cronómetro real por ejercicio/serie/descanso.
 - El usuario confirma repeticiones válidas; no simular detección automática.
 - Pausa, omisión y salida segura; recuperación del estado si la app se cierra.
 
-### M3 — Programación, recuperación y progresión
+### M3 — Programación, recuperación y progresión (primera versión Alpha 4; pendiente de validación Android y uso prolongado)
 - Empezar con 2–3 sesiones semanales según disponibilidad, historial y tolerancia.
 - Para principiantes, priorizar cuerpo completo y practicar patrones más de una vez por semana; ajustar volumen gradualmente.
 - Registrar series, repeticiones válidas, variante/carga, RIR, dolor, duración y sensación de recuperación.
@@ -57,14 +74,14 @@
 - Mantener, reducir o aumentar volumen según rendimiento, dolor, fatiga y adherencia; no reducir descansos como objetivo automático.
 - Reprogramar sesión perdida sin “castigo” ni acumulación de sesiones atrasadas.
 
-### M4 — Nutrición económica y diario
+### M4 — Nutrición económica y diario (primera versión Alpha 4; pendiente de calibración con datos reales)
 - Menús elegibles por desayuno/almuerzo/cena/merienda, con porciones, costo estimado y sustituciones.
 - Marcar comida consumida solo después de confirmación; evitar doble conteo entre menú y alimentos sueltos.
 - Estimar energía con ecuación y factor de actividad ajustable, mostrar rango/incertidumbre y calibrar con tendencia de peso de varias semanas.
 - Proteína como rango por kg y objetivo, distribuida en comidas; priorizar comida asequible local antes que suplementos.
 - No inferir déficit/superávit por un único día ni recomendar restricciones agresivas.
 
-### M5 — Historial, analítica y reprogramación
+### M5 — Historial, analítica y reprogramación (parcial en Alpha 4)
 - Calendario de sesiones realizadas/planificadas/descanso.
 - Tendencias por patrón, volumen tolerado, adherencia, peso y medidas opcionales.
 - Alertas de estancamiento, recuperación baja o caída de rendimiento, con downgrade temporal razonado.
@@ -75,7 +92,7 @@
 - Indicadores aproximados (alineación/rango/ritmo), nunca diagnóstico ni promesa de precisión.
 - Si hay oclusión, mala luz o baja confianza: pedir grabación alternativa o volver a guía manual.
 
-### M7 — Identidad visual CUARTEL
+### M7 — Identidad visual CUARTEL (ajuste inicial Alpha 4; QA visual pendiente)
 - Estética terminal de defensa civil / alerta nuclear retro: negro carbón, naranja señal, verde fósforo, tipografía contundente, códigos y mensajes troll.
 - Humor contra la pereza, nunca contra el cuerpo, el peso, la discapacidad o el principiante.
 - Accesibilidad, contraste y legibilidad por encima del efecto visual.
@@ -101,4 +118,4 @@ Un módulo no se considera terminado por compilar solamente. Debe tener: requisi
 - Plancha con cronómetro integrado y tope de 30 segundos, no una prueba de aguante máximo.
 - Registro de calidad técnica, esfuerzo percibido aproximado y dolor/malestar.
 - El nivel heredado V2 se mantiene en el valor conservador inicial para que el calendario antiguo no convierta automáticamente una puntuación en más carga. Se guardan resultados independientes por patrón y se recomienda solo un escalón relativo a la variante evaluada.
-- Limitación pendiente: el entrenador de sesión M2 todavía debe consumir las bandas por patrón; el registro M1 no debe interpretarse como una prescripción final.
+- La evaluación M1 no cambia automáticamente la rutina ni el nivel global. En Alpha 4 la progresión queda separada por ejercicio; aún falta una futura integración explícita y validada entre las recomendaciones de evaluación por patrón y las variantes concretas del plan.

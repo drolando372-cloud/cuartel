@@ -76,6 +76,22 @@ val ANIMS: Map<String, Anim> = mapOf(
         listOf(listOf(14, 38, 34, 38), listOf(16, 38, 16, 54), listOf(32, 38, 32, 54), listOf(45, 28, 31, 38)),
         weight = true
     ),
+    "Remo con mochila" to Anim(
+        pose(o(38, 25), o(45, 28), o(58, 30), o(46, 38), o(46, 47), o(60, 42), o(62, 54)),
+        pose(o(38, 25), o(45, 28), o(58, 30), o(55, 31), o(52, 38), o(60, 42), o(62, 54)),
+        listOf(listOf(14, 38, 34, 38), listOf(16, 38, 16, 54), listOf(32, 38, 32, 54), listOf(45, 28, 31, 38)),
+        weight = true
+    ),
+    "Zancada atrás asistida" to Anim(
+        pose(o(50, 8), o(50, 16), o(50, 30), o(42, 24), o(41, 20), o(44, 42), o(43, 54), o(61, 42), o(68, 54)),
+        pose(o(50, 18), o(50, 26), o(50, 39), o(42, 33), o(41, 29), o(42, 48), o(43, 54), o(65, 43), o(68, 54)),
+        listOf(listOf(86, 5, 86, 54), listOf(83, 40, 86, 40))
+    ),
+    "Dead bug" to Anim(
+        pose(o(18, 35), o(25, 36), o(43, 39), o(21, 25), o(18, 13), o(51, 28), o(63, 17), o(52, 44), o(66, 54)),
+        pose(o(18, 35), o(25, 36), o(43, 39), o(27, 24), o(36, 16), o(49, 24), o(60, 10), o(52, 44), o(66, 54)),
+        listOf(listOf(4, 54, 96, 54), listOf(12, 54, 12, 58), listOf(96, 54, 96, 58))
+    ),
     "Remo invertido" to Anim(
         pose(o(64, 48), o(57, 49.5), o(44, 51), o(60, 41), o(62, 34), o(33, 52.5), o(22, 54)),
         pose(o(65, 39), o(58, 40), o(44, 47), o(55, 38), o(62, 34), o(33, 51), o(22, 54)),
@@ -85,6 +101,12 @@ val ANIMS: Map<String, Anim> = mapOf(
     "Curl de bíceps" to Anim(
         pose(o(50, 10), o(50, 17), o(50, 30), o(50, 25), o(50, 34), o(50, 42), o(50, 54)),
         pose(o(50, 10), o(50, 17), o(50, 30), o(50, 25), o(57, 19), o(50, 42), o(50, 54)),
+        weight = true
+    ),
+    "Pájaros inclinados" to Anim(
+        pose(o(27, 18), o(34, 25), o(61, 44), o(42, 31), o(45, 43), o(65, 44), o(72, 54)),
+        pose(o(27, 18), o(34, 25), o(61, 44), o(27, 11), o(18, 8), o(65, 44), o(72, 54)),
+        listOf(listOf(12, 47, 84, 47), listOf(18, 47, 18, 54), listOf(84, 47, 84, 54)),
         weight = true
     ),
     "Press militar" to Anim(

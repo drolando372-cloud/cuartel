@@ -7,14 +7,18 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.cuartel.app.domain.ActivityBand
+import com.cuartel.app.domain.NutritionEngine
+import com.cuartel.app.domain.NutritionGoal
+import com.cuartel.app.domain.NutritionInput
+import com.cuartel.app.domain.TrainingCalendarEngine
 
-val BG = Color(0xFF181A17)
-val CARD = Color(0xFF262A24)
-val OLIVE = Color(0xFF6B8E23)
-val ORANGE = Color(0xFFFF8C00)
-val TRACK = Color(0xFF3A3F37)
+val BG = Color(0xFF0C100D)
+val CARD = Color(0xFF1A211B)
+val OLIVE = Color(0xFF71864C)
+val ORANGE = Color(0xFFFF9A22)
+val TRACK = Color(0xFF394238)
 
-val LEVELS = listOf("Base operativa", "En desarrollo", "Consolidado")
 val GOALS = listOf("Perder grasa", "Ganar masa", "Recomposición")
 val GOAL_HELP = listOf(
     "Perder grasa: bajar barriga y peso",
@@ -28,6 +32,11 @@ class Store(ctx: Context) {
     fun put(k: String, v: String) { sp.edit().putString(k, v).apply() }
     fun getSet(k: String): Set<String> = sp.getStringSet(k, emptySet())?.toSet() ?: emptySet()
     fun putSet(k: String, v: Set<String>) { sp.edit().putStringSet(k, v).apply() }
+    fun appendLine(k: String, line: String, maxLines: Int = 1500) {
+        val existing = sp.getString(k, "") ?: ""
+        val rows = (existing.lineSequence().filter { it.isNotBlank() } + sequenceOf(line)).toList().takeLast(maxLines)
+        sp.edit().putString(k, rows.joinToString("\n")).apply()
+    }
 }
 
 fun fmtDate(c: Calendar): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
@@ -36,38 +45,45 @@ fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 // ---------- Perfil y metas ----------
 data class Profile(
     val alias: String, val male: Boolean, val age: Int,
-    val w: Double, val h: Double, val goal: Int, val level: Int
+    val w: Double, val h: Double, val goal: Int, val level: Int,
+    val activity: Int = 0, val daysPerWeek: Int = 2
 )
 
-fun loadProfile(s: Store) = Profile(
-    s.get("alias").ifBlank { "Recluta" }, s.get("male", "1") == "1",
-    s.get("age", "30").toIntOrNull() ?: 30, s.get("w", "70").toDoubleOrNull() ?: 70.0,
-    s.get("h", "170").toDoubleOrNull() ?: 170.0, s.get("goal", "2").toIntOrNull() ?: 2,
-    s.get("level", "0").toIntOrNull() ?: 0
-)
+fun loadProfile(s: Store): Profile {
+    val age = s.get("age", "30").toIntOrNull()?.takeIf { it in 18..100 } ?: 30
+    val weight = s.get("w", "70").toDoubleOrNull()?.takeIf { it in 30.0..300.0 } ?: 70.0
+    val height = s.get("h", "170").toDoubleOrNull()?.takeIf { it in 120.0..230.0 } ?: 170.0
+    return Profile(
+        s.get("alias").ifBlank { "Recluta" }, s.get("male", "1") == "1",
+        age, weight, height, s.get("goal", "2").toIntOrNull()?.coerceIn(0, 2) ?: 2,
+        s.get("level", "0").toIntOrNull()?.coerceIn(0, 2) ?: 0,
+        s.get("activity", "0").toIntOrNull()?.coerceIn(0, 2) ?: 0,
+        s.get("days_per_week", "2").toIntOrNull()?.coerceIn(2, 3) ?: 2
+    )
+}
 
 data class Targets(val kcal: Int, val prot: Int, val carb: Int, val fat: Int)
 
 fun targets(p: Profile): Targets {
-    val bmr = 10 * p.w + 6.25 * p.h - 5 * p.age + (if (p.male) 5 else -161)
-    val tdee = bmr * listOf(1.4, 1.55, 1.725)[p.level]
-    val kcal = (tdee + listOf(-400.0, 350.0, 0.0)[p.goal]).roundToInt()
-    val prot = (2 * p.w).roundToInt()
-    val fat = (kcal * 0.25 / 9).roundToInt()
-    val carb = ((kcal - prot * 4 - fat * 9) / 4).coerceAtLeast(0)
-    return Targets(kcal, prot, carb, fat)
+    val activity = when (p.activity) {
+        1 -> ActivityBand.LIGHT
+        2 -> ActivityBand.MODERATE
+        else -> ActivityBand.LOW
+    }
+    val goal = when (p.goal) {
+        0 -> NutritionGoal.FAT_LOSS
+        1 -> NutritionGoal.MUSCLE_GAIN
+        else -> NutritionGoal.MAINTENANCE
+    }
+    val result = NutritionEngine.calculate(
+        NutritionInput(p.w, p.h, p.age, p.male, activity, goal)
+    )
+    return Targets(result.calories, result.proteinGrams, result.carbsGrams, result.fatGrams)
 }
 
-/** Plan semanal según nivel. null = día de descanso. */
-fun routineFor(level: Int, dow: Int): String? {
-    val plan = when (level) {
-        0 -> mapOf(Calendar.MONDAY to "A", Calendar.WEDNESDAY to "B", Calendar.FRIDAY to "C")
-        1 -> mapOf(Calendar.MONDAY to "A", Calendar.TUESDAY to "B", Calendar.THURSDAY to "C", Calendar.SATURDAY to "A")
-        else -> mapOf(Calendar.MONDAY to "A", Calendar.TUESDAY to "B", Calendar.WEDNESDAY to "C",
-            Calendar.FRIDAY to "A", Calendar.SATURDAY to "B")
-    }
-    return plan[dow]
-}
+/** Plan semanal según disponibilidad real. null = día de descanso. */
+fun routineFor(daysPerWeek: Int, dow: Int): String? =
+    TrainingCalendarEngine.routineFor(daysPerWeek, dow)
 
 // ---------- Motor de progresión ----------
 data class Prog(
@@ -85,17 +101,13 @@ data class Prog(
 
 fun progOf(s: Store, name: String, lvl: Int): Prog {
     val v = s.get("p_$name")
-    return if (v.isEmpty()) Prog(level = lvl) else Prog.dec(v)
+    val raw = if (v.isEmpty()) Prog(level = lvl) else Prog.dec(v)
+    return raw.copy(
+        reps = raw.reps.coerceIn(4, 30), sets = raw.sets.coerceIn(1, 5),
+        rest = raw.rest.coerceIn(30, 300), tempo = raw.tempo.coerceIn(0, 1), level = raw.level.coerceIn(0, 2)
+    )
 }
 
-fun progress(p: Prog): Pair<Prog, String> = when {
-    p.reps < 12 -> p.copy(reps = minOf(12, p.reps + 2)) to "más repeticiones"
-    p.sets < 4 -> p.copy(sets = 4, reps = 8) to "ahora 4 series"
-    p.tempo < 1 -> p.copy(tempo = 1) to "tempo 3-1-1 (baja 3 s, sube 1 s)"
-    p.rest > 60 -> p.copy(rest = maxOf(60, p.rest - 15)) to "menos descanso"
-    p.level < 2 -> Prog(level = p.level + 1) to "¡sube a nivel ${LEVELS[p.level + 1]}!"
-    else -> p to "nivel máximo alcanzado"
-}
 
 // ---------- Ejercicios ----------
 data class Ex(val name: String, val equip: String, val levels: List<String>, val steps: List<String>, val mistake: String)
@@ -129,52 +141,58 @@ val EXS = listOf(
         "Apoya el empeine del pie de atrás sobre la silla.",
         "Baja doblando la pierna de adelante, torso recto.",
         "Sube empujando con el talón de adelante. Luego cambia de pierna."),
-    e("Goblet squat", "Mancuernas", "Sin peso, brazos al frente", "Mancuerna al pecho", "Mancuerna pesada y pausa abajo",
+    e("Goblet squat", "Mochila cerrada o garrafa segura", "Sin peso, brazos al frente", "Mochila ligera abrazada al pecho", "Más carga en mochila, sin perder postura",
         "No levantes los talones.",
-        "Sostén la mancuerna pegada al pecho, pies al ancho de los hombros.",
+        "Abraza una mochila cerrada o usa solo tu peso; pies al ancho de los hombros.",
         "Baja como si te sentaras, con la espalda recta.",
         "Sube empujando el suelo con todo el pie."),
-    e("Peso muerto rumano", "Mancuernas", "Sin peso", "Dos mancuernas ligeras", "Dos mancuernas pesadas, bajada 3 s",
+    e("Peso muerto rumano", "Mochila cerrada o botellas", "Sin peso", "Mochila ligera", "Mochila más cargada, bajada controlada",
         "No encorves la espalda.",
-        "De pie, rodillas apenas dobladas, mancuernas frente a los muslos.",
-        "Lleva la cadera hacia atrás y baja las mancuernas pegadas a las piernas.",
+        "De pie, rodillas apenas dobladas, mochila o botellas frente a los muslos.",
+        "Lleva la cadera hacia atrás y baja la carga pegada a las piernas.",
         "Siente el estiramiento atrás del muslo y sube apretando los glúteos."),
-    e("Step-ups", "Silla", "Silla baja, sin peso", "Con mancuerna", "Con mancuerna y sin impulso",
-        "No te impulses con la pierna de abajo.",
-        "Pon un pie completo sobre la silla.",
-        "Sube empujando solo con esa pierna.",
-        "Baja despacio y repite. Luego cambia de pierna."),
-    e("Remo unilateral", "Mancuernas", "Mancuerna ligera o botella", "Mancuerna media", "Mancuerna pesada y pausa arriba",
+    e("Remo unilateral", "Botella o mochila y silla firme", "Botella ligera", "Mochila con carga moderada", "Más carga, con pausa arriba",
         "No encorves la espalda ni gires el torso.",
         "Apoya una mano en la silla y inclina el torso, espalda recta.",
-        "Jala la mancuerna hacia la cadera llevando el codo atrás.",
+        "Jala la botella o mochila hacia la cadera llevando el codo atrás.",
         "Baja lento. Termina las repeticiones y cambia de lado."),
-    e("Remo invertido", "Cama", "Rodillas flexionadas", "Piernas estiradas", "Pies elevados",
-        "No dobles la cadera.",
-        "Acuéstate bajo el borde firme de la cama y agárrate de él.",
-        "Cuerpo recto, jala el pecho hacia el borde.",
-        "Baja controlado hasta estirar los brazos."),
-    e("Curl de bíceps", "Mancuernas", "Botellas ligeras", "Mancuernas medias", "Mancuernas pesadas, bajada 3 s",
+    e("Remo con mochila", "Mochila ligera y silla firme", "Mochila ligera", "Mochila con carga moderada", "Mochila más cargada, sin perder postura",
+        "No gires el tronco ni redondees la espalda.",
+        "Apoya una mano en una silla estable y separa los pies para tener base firme.",
+        "Con la otra mano, lleva la mochila hacia la cadera manteniendo el codo cerca del cuerpo.",
+        "Baja despacio y cambia de lado. Asegura los objetos dentro de la mochila."),
+    e("Zancada atrás asistida", "Pared o apoyo firme", "Recorrido corto con apoyo", "Recorrido cómodo sin apoyo", "Botellas ligeras si controlas la técnica",
+        "No pierdas el equilibrio ni dejes que la rodilla colapse hacia dentro.",
+        "De pie junto a una pared o apoyo estable, separa los pies al ancho de caderas.",
+        "Lleva un pie hacia atrás y baja solo hasta donde mantengas estabilidad.",
+        "Empuja el suelo para volver y alterna lados."),
+    e("Curl de bíceps", "Botellas o mochila pequeña", "Botellas ligeras", "Botellas más cargadas", "Más carga, bajada 3 s",
         "No uses impulso de la espalda.",
         "De pie, codos pegados al cuerpo.",
-        "Sube las mancuernas doblando solo los codos.",
+        "Sube las botellas o la carga doblando solo los codos.",
         "Baja despacio sin balancearte."),
-    e("Press militar", "Mancuernas", "Botellas ligeras", "Mancuernas medias", "Mancuernas pesadas, una a la vez",
+    e("Press militar", "Botellas o mochila ligera", "Botellas ligeras", "Botellas más cargadas", "Más carga, una mano a la vez",
         "No arquees la espalda baja.",
-        "De pie, mancuernas a la altura de los hombros.",
-        "Empuja hacia arriba hasta estirar los brazos.",
+        "De pie, botellas o mochila ligera a la altura de los hombros.",
+        "Empuja hacia arriba sin arquear la zona lumbar.",
         "Baja controlado a los hombros. Abdomen apretado."),
-    e("Pájaros inclinados", "Botellas o mancuernas", "Sin peso, recorrido corto", "Botellas ligeras", "Mancuernas ligeras con pausa arriba",
+    e("Pájaros inclinados", "Botellas pequeñas", "Sin peso, recorrido corto", "Botellas ligeras", "Botellas con pausa arriba",
         "No impulses el tronco ni eleves los hombros hacia las orejas.",
         "Inclina el torso desde la cadera y mantén la espalda estable.",
         "Con codos ligeramente flexionados, abre los brazos hacia los lados.",
-        "Baja con control y evita girar el tronco.")
+        "Baja con control y evita girar el tronco."),
+    e("Dead bug", "Suelo o toalla doblada", "Brazos o piernas por separado", "Brazo y pierna contrarios", "Extensión larga con pausa",
+        "No arquees la zona lumbar ni contengas la respiración.",
+        "Acuéstate boca arriba; caderas y rodillas a 90 grados, brazos hacia arriba.",
+        "Extiende lentamente brazo y pierna contrarios sin despegar la espalda baja.",
+        "Regresa al centro y alterna lados con control.")
 )
 
 val ROUTINES: Map<String, Pair<String, List<String>>> = mapOf(
-    "A" to ("Empuje" to listOf("Flexiones", "Fondos de tríceps", "Flexiones pike", "Press militar")),
-    "B" to ("Piernas" to listOf("Sentadilla búlgara", "Goblet squat", "Peso muerto rumano", "Step-ups")),
-    "C" to ("Tirón" to listOf("Remo unilateral", "Remo invertido", "Curl de bíceps", "Pájaros inclinados"))
+    "A" to ("Cuerpo completo A" to listOf("Flexiones", "Zancada atrás asistida", "Remo unilateral", "Dead bug")),
+    "B" to ("Cuerpo completo B" to listOf("Goblet squat", "Press militar", "Remo con mochila", "Peso muerto rumano", "Dead bug")),
+    "C" to ("Cuerpo completo C" to listOf("Goblet squat", "Flexiones pike", "Curl de bíceps", "Pájaros inclinados", "Dead bug")),
+    "D" to ("Cuerpo completo · 2 días" to listOf("Flexiones", "Zancada atrás asistida", "Remo unilateral", "Peso muerto rumano", "Dead bug"))
 )
 
 val TIPS = listOf(

@@ -14,7 +14,7 @@ val OLIVE = Color(0xFF6B8E23)
 val ORANGE = Color(0xFFFF8C00)
 val TRACK = Color(0xFF3A3F37)
 
-val LEVELS = listOf("Recluta", "Guerrero", "Comando")
+val LEVELS = listOf("Base operativa", "En desarrollo", "Consolidado")
 val GOALS = listOf("Perder grasa", "Ganar masa", "Recomposición")
 val GOAL_HELP = listOf(
     "Perder grasa: bajar barriga y peso",
@@ -56,13 +56,6 @@ fun targets(p: Profile): Targets {
     val fat = (kcal * 0.25 / 9).roundToInt()
     val carb = ((kcal - prot * 4 - fat * 9) / 4).coerceAtLeast(0)
     return Targets(kcal, prot, carb, fat)
-}
-
-fun levelFrom(push: Int, squat: Int, plank: Int): Int {
-    val s = (if (push < 5) 0 else if (push < 15) 1 else 2) +
-        (if (squat < 20) 0 else if (squat < 40) 1 else 2) +
-        (if (plank < 30) 0 else if (plank < 75) 1 else 2)
-    return if (s <= 1) 0 else if (s <= 4) 1 else 2
 }
 
 /** Plan semanal según nivel. null = día de descanso. */
@@ -170,13 +163,18 @@ val EXS = listOf(
         "No arquees la espalda baja.",
         "De pie, mancuernas a la altura de los hombros.",
         "Empuja hacia arriba hasta estirar los brazos.",
-        "Baja controlado a los hombros. Abdomen apretado.")
+        "Baja controlado a los hombros. Abdomen apretado."),
+    e("Pájaros inclinados", "Botellas o mancuernas", "Sin peso, recorrido corto", "Botellas ligeras", "Mancuernas ligeras con pausa arriba",
+        "No impulses el tronco ni eleves los hombros hacia las orejas.",
+        "Inclina el torso desde la cadera y mantén la espalda estable.",
+        "Con codos ligeramente flexionados, abre los brazos hacia los lados.",
+        "Baja con control y evita girar el tronco.")
 )
 
 val ROUTINES: Map<String, Pair<String, List<String>>> = mapOf(
-    "A" to ("Empuje" to listOf("Flexiones", "Fondos de tríceps", "Flexiones pike", "Flexiones declinadas")),
+    "A" to ("Empuje" to listOf("Flexiones", "Fondos de tríceps", "Flexiones pike", "Press militar")),
     "B" to ("Piernas" to listOf("Sentadilla búlgara", "Goblet squat", "Peso muerto rumano", "Step-ups")),
-    "C" to ("Tirón" to listOf("Remo unilateral", "Remo invertido", "Curl de bíceps", "Press militar"))
+    "C" to ("Tirón" to listOf("Remo unilateral", "Remo invertido", "Curl de bíceps", "Pájaros inclinados"))
 )
 
 val TIPS = listOf(

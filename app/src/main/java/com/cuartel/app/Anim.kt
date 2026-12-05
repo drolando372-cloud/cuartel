@@ -28,6 +28,10 @@ class Anim(val a: Pose, val b: Pose, val props: List<List<Int>> = emptyList(), v
 
 // Coordenadas: ancho 0..100, suelo en y=54. Figura de perfil. Pose A -> Pose B en bucle.
 val ANIMS: Map<String, Anim> = mapOf(
+    "Plancha" to Anim(
+        pose(o(83, 23), o(76, 27), o(44, 29), o(73, 37), o(68, 49), o(22, 31), o(8, 31)),
+        pose(o(83, 23), o(76, 27), o(44, 29), o(73, 37), o(68, 49), o(22, 31), o(8, 31))
+    ),
     "Flexiones" to Anim(
         pose(o(75, 33), o(66, 36), o(38, 44.7), o(67, 45), o(68, 54), o(22, 49.7), o(8, 54)),
         pose(o(75, 46), o(66, 48), o(38, 51), o(59, 50.5), o(68, 54), o(22, 52.5), o(8, 54))

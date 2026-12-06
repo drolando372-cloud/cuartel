@@ -386,7 +386,7 @@ fun Pruebas(store: Store, onDone: () -> Unit) {
             options.forEachIndexed { i, option -> Opt(option.second, selectedVariation == i) { selectedVariation = i } }
         }
         Box2 {
-            if (step.animation != null) ExAnim(step.animation, Modifier.fillMaxWidth())
+            if (step.animation != null) ExAnim(step.animation, modifier = Modifier.fillMaxWidth())
             else {
                 Text("POSICIÓN DE PLANCHA", color = ORANGE, fontWeight = FontWeight.Black)
                 Text("Cabeza ─ hombros ─ cadera ─ talones en una línea. Codos debajo de hombros.")

@@ -18,16 +18,16 @@ data class SessionResult(
     val explanation: String
 )
 
-/** A progression suggestion requires every recorded set to meet the session target cleanly. */
+/** Extra repetitions are retained, but a progression suggestion requires an exact, clean target match on every set. */
 object SessionEngine {
     fun evaluate(sets: List<SetPerformance>): SessionResult {
         require(sets.isNotEmpty()) { "La sesión debe contener al menos una serie" }
         sets.forEach {
             require(it.plannedReps > 0) { "Las repeticiones previstas deben ser positivas" }
-            require(it.completedReps in 0..it.plannedReps) { "Las repeticiones completadas están fuera de rango" }
+            require(it.completedReps in 0..1000) { "Las repeticiones reales deben estar entre 0 y 1000" }
             require(it.rir == null || it.rir in 0..5) { "RIR debe estar entre 0 y 5" }
         }
-        val completedSets = sets.count { it.completedReps == it.plannedReps }
+        val completedSets = sets.count { it.completedReps >= it.plannedReps }
         val totalReps = sets.sumOf { it.completedReps }
         val result = when {
             sets.any { it.painReported } -> SessionDecision.REVIEW
@@ -37,7 +37,9 @@ object SessionEngine {
         val explanation = when (result) {
             SessionDecision.REVIEW -> "Se registró dolor. Detener el ejercicio y revisar antes de retomarlo."
             SessionDecision.READY_TO_PROGRESS -> "Todas las series alcanzaron el objetivo con técnica limpia y al menos 3 repeticiones en reserva. Se puede considerar un ajuste gradual en la próxima planificación."
-            SessionDecision.HOLD -> "Mantener la prescripción. Faltan datos o alguna serie no cumplió todos los criterios para progresar."
+            SessionDecision.HOLD -> if (sets.any { it.completedReps > it.plannedReps }) {
+                "Se registraron repeticiones adicionales. Se conservan como rendimiento real, pero no generan progresión automática; mantener la prescripción hasta reunir sesiones comparables."
+            } else "Mantener la prescripción. Faltan datos o alguna serie no cumplió todos los criterios para progresar."
         }
         return SessionResult(result, completedSets, totalReps, explanation)
     }

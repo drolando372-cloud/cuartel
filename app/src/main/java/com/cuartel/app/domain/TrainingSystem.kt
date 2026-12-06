@@ -65,7 +65,7 @@ object TrainingProgressionEngine {
         require(maxVariationIndex >= 0)
         require(recentSessions.all { session ->
             session.sessionId.isNotBlank() && session.sets.all {
-                it.plannedReps > 0 && it.actualReps in 0..it.plannedReps && (it.rir == null || it.rir in 0..5)
+                it.plannedReps > 0 && it.actualReps in 0..1000 && (it.rir == null || it.rir in 0..5)
             }
         })
 

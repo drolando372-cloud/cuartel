@@ -4,57 +4,65 @@ Fecha de corte: 5 de diciembre de 2026.
 
 ## Estado actual
 
-**Alpha 4 candidata de código — no certificada como APK.** Se recuperó la base de V2 y se integraron en el árbol de trabajo la evaluación M1, la sesión guiada M2, el primer motor M3, el cálculo/registro nutricional M4 y analítica inicial M5.
+**Alpha4 R1.1 — candidata de remediación; compilación Android y certificación física pendientes.** Esta revisión consolida la integridad del historial, el registro de repeticiones reales, la clasificación de cierres de sesión y la protección frente al doble guardado.
 
-| Área | Estado de código | Validación real disponible |
+| Área | Estado R1.1 | Lo que todavía debe verificarse |
 |---|---|---|
-| M0 Auditoría y arquitectura | Documentado | Fuente V2 y paquetes candidatos inspeccionados |
-| M1 Evaluación por patrones | Integrado | Motor Kotlin aislado verificado; falta flujo completo Android |
-| M2 Entrenador de sesión | Integrado | Motor Kotlin aislado verificado; falta Compose/APK/dispositivo |
-| M3 Progresión y recuperación | Primera versión integrada | Smoke tests de reglas puros; falta JUnit/Android y uso prolongado |
-| M4 Nutrición y diario | Primera versión integrada | Cálculo Kotlin aislado; registro UI y persistencia no probados en teléfono |
-| M5 Historial y calendario | Analítica inicial integrada | Motor puro verificado; no es todavía analítica longitudinal completa |
-| M6 Cámara asistida | No implementado | No hay permiso, captura, estimación de pose ni conteo automático |
-| M7 Identidad visual | Ajuste inicial integrado | Revisión visual pendiente en dispositivo y tamaños distintos |
-| M8 Certificación | Pendiente | CI, APK, instalación directa y prueba física aún no comprobadas |
+| M1 Evaluación | Se conserva la evaluación previa | Recorrido inicial completo y repetición de evaluación sin pérdida del historial |
+| M2 Entrenador | Ciclos de tempo continuos; serie finalizada por el usuario; reps reales por encima del objetivo admitidas | Compilación Compose y prueba física de todas las variantes |
+| M3 Progresión/recuperación | Las reps extra se conservan, pero no activan progresión; se mantiene la evaluación conservadora | Validación longitudinal en teléfono y verificación de cada transición |
+| M4 Nutrición | Catálogo, menús y diario R1 se conservan | Verificación de porciones y deduplicación entre menú y registro manual siguen pendientes |
+| M5 Historial | Registro append-only, migración desde preferencias antiguas, eventos idempotentes y estado de cierre | Prueba prolongada de almacenamiento en dispositivo y revisión de analítica real |
+| M6 Cámara | No implementada | No hay cámara, análisis de pose ni detección automática |
+| M7 Identidad visual | Se conserva el estado R1 | Rediseño visual integral y biblioteca 3D de todos los ejercicios pendientes |
+| M8 Certificación | Motores y persistencia probados en compilación Kotlin aislada | GitHub Actions, APK, instalación y matriz física pendientes |
 
-## Base técnica
+## Cambios R1.1
 
-- Kotlin + Jetpack Compose, operación offline.
-- `applicationId`: `com.cuartel.app`.
-- `compileSdk 34`, `minSdk 24`, `targetSdk 34`.
-- Java 17, Android Gradle Plugin 8.5.2, Kotlin 1.9.24 y Gradle 8.9 en CI.
-- Almacenamiento local actual: `SharedPreferences`. No afirmar propiedades transaccionales ni migraciones Room.
-- El workflow `.github/workflows/build.yml` ejecuta `testDebugUnitTest assembleDebug` y publica `app-debug.apk` como artefacto.
+### Persistencia del historial
+- `training_history` y `session_lifecycle` pasan a archivos locales append-only en el almacenamiento privado de la aplicación.
+- Se elimina el recorte silencioso a las últimas 1.500 líneas.
+- En el primer arranque, los registros antiguos que permanecen en `SharedPreferences` se copian al archivo correspondiente y se retira la copia antigua solo después de escribirla.
+- Se conserva el formato anterior de 8 campos para lectura histórica; los registros nuevos incorporan índice de serie e identificador idempotente.
+- Las escrituras sincronizan el descriptor del archivo (`fsync`).
+- El reinicio total elimina los dos archivos de historial además de limpiar `SharedPreferences`.
 
-## Cambios relevantes de Alpha 4
+### Registro de series y progresión
+- La serie no se cierra automáticamente al alcanzar el objetivo inicial; el usuario decide cuándo terminarla, sin que la app le exija continuar.
+- El contador temporal y la corrección manual permiten registrar hasta 1.000 repeticiones reales por serie.
+- Una serie con más repeticiones que las previstas queda registrada tal como se informó.
+- Superar el objetivo no activa progresión automática: la progresión exige series comparables con el número objetivo exacto, técnica limpia y margen suficiente.
+- El guardado cambia a estado `saving` antes de escribir y cada serie usa un identificador único; una repetición accidental de la misma operación no añade otro evento.
+- El resumen calcula el total desde los eventos guardados de la sesión, no desde el objetivo planeado.
 
-- Progresión individual por ejercicio; exige dos sesiones consecutivas completas, técnica limpia, RIR de al menos 3 y recuperación adecuada para subir un único escalón.
-- Dos sesiones difíciles pueden sugerir reducir una variable; dolor exige revisión; fatiga o recuperación insuficiente bloquean la progresión.
-- Frecuencia inicial configurable de 2 o 3 días, independiente de una clasificación global de fuerza.
-- Rutinas de cuerpo completo; dos días usan una sesión global y tres días alternan tres rutinas. Se sustituyó el remo bajo la cama por remo con mochila y los step-ups sobre silla por zancada atrás asistida.
-- Nutrición con estimación Mifflin-St Jeor, actividad diaria separada de fuerza y proteína de referencia de 1,6 g/kg dentro de rango 1,4–2,0 g/kg.
-- La app no recorta automáticamente las calorías en días de descanso.
-- Registro manual de alimentos y menús requiere confirmación explícita del consumo.
-- Historial local por serie: fecha, sesión, ejercicio, reps objetivo/real, técnica, RIR y dolor; límite de 1.500 eventos.
-- Panel de rendimiento inicial: volumen limpio de siete días, totales por ejercicio, sesiones, series y alertas de dolor. Los intentos parciales se cuentan como sesiones registradas; solo las misiones completadas se suman a la adherencia semanal.
-- Se conserva el esquema de preferencias V2 y se añaden claves nuevas; no se migran datos a Room.
+### Estado de cada sesión
+- `COMPLETED`: misión terminada.
+- `PARTIAL`: hay registros guardados, pero no se completó la misión.
+- `STOPPED_PAIN`: la sesión se detuvo después de registrar dolor; conserva la serie y la alerta, no marca el día como misión completada y bloquea nuevas sesiones durante el resto del día.
+- `STOPPED_TIMEOUT`: se detuvo por el límite de duración.
+- `CANCELLED`: no hubo ninguna serie guardada.
+- La analítica distingue sesiones completas, parciales y detenidas. Las detenidas por dolor o tiempo también cuentan como parciales, y se identifican como subconjunto. Las sesiones antiguas sin marcador de cierre quedan como no clasificadas; no se inventa retroactivamente su estado.
 
-## Verificación que sí se ejecutó en este entorno
+## Verificación ejecutada en este entorno
 
-- Compilación Kotlin de los motores puros de evaluación, sesión, progresión, nutrición y analítica.
-- Smoke tests manuales del motor puro para progresión tras dos sesiones, bloqueo por recuperación baja, nutrición, analítica y calendario.
-- Revisión estática de nombres de ejercicios y rutinas.
+- `kotlinc` compiló los motores puros modificados (`AppendOnlyLog`, `AnalyticsEngine`, `SessionEngine`, `TrainingSystem` y `GuidedTempoEngine`).
+- Prueba de humo Kotlin: se conservaron 1.605+ registros, se rechazó un ID de serie duplicado, se hizo round-trip de repeticiones extra y se clasificaron sesiones completas/parciales/detenidas.
+- La prueba de progresión confirmó que las repeticiones extra no activan progresión automática.
+- `Data.kt` compiló con dobles mínimos de `Context`, `SharedPreferences` y `Color`.
+- Prueba integrada del almacenamiento con dobles Android: migración de historial antiguo sin salto final, conservación de más de 1.500 filas, lectura tras recrear `Store` y eliminación de archivos en el reinicio total.
+- Se agregaron pruebas JUnit para estos comportamientos y regresiones.
+- 44 pruebas de dominio se ejecutaron en un runner Kotlin aislado: 44 PASS. Este runner comprueba las funciones de prueba, pero no sustituye la ejecución oficial con Gradle/JUnit.
 
-## Lo que no se ha verificado
+**No se ejecutó `gradle testDebugUnitTest assembleDebug`**: este entorno no tiene Gradle instalado, Gradle Wrapper ni Android SDK. Por tanto no se certifica compilación Compose ni se declara el APK como probado.
 
-- No se ejecutó `gradle testDebugUnitTest assembleDebug` en Android SDK.
-- No se generó APK Alpha 4 en este entorno; no se debe instalar sobre V2 todavía.
-- Las pruebas JUnit están definidas, pero no se declara que hayan pasado en el runner Android.
-- Falta abrir el APK directamente desde Android, validar instalación/actualización y revisar cada flujo en el Motorola/teléfono de destino.
-- Falta confirmar persistencia tras cierre, migración de datos V2, rendimiento y diseño responsive.
-- La cámara está deliberadamente ausente en esta candidata.
+## Límites conservados
 
-## Regla de entrega
+- El contador usa ciclos de tempo autoinformados; no detecta el cuerpo ni verifica biomecánica.
+- Si una sesión se detiene por dolor, la app guarda una alerta diaria y bloquea el inicio de otra sesión hasta el día siguiente.
+- No se implementaron voz, cámara, reprogramación automática completa ni migración Room. R1 no tenía Room ni una base de datos Room que migrar; R1.1 mantiene el modelo de persistencia compatible y mueve únicamente los dos historiales a archivos locales.
+- No se ha resuelto la deduplicación de comida entre un menú confirmado y un registro manual coincidente.
+- La animación 3D original sigue limitada a flexiones inclinadas; no se duplica ese GIF en otros ejercicios.
 
-No reemplazar el APK instalado ni llamar “estable” a Alpha 4 hasta que GitHub Actions pase las pruebas/build, se descargue el APK resultante y se complete la prueba en dispositivo. El usuario debe abrir el APK desde Android; no depender de instalarlo desde Termux.
+## Criterio de entrega
+
+R1.1 es una **candidata de código**. No reemplazar la versión instalada ni llamarla estable hasta que GitHub Actions pase `testDebugUnitTest` y `assembleDebug`, se instale el APK descargado y se complete la matriz de pruebas en el dispositivo.

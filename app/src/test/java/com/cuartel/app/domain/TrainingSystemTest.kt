@@ -58,4 +58,15 @@ class TrainingSystemTest {
         assertEquals("B", TrainingCalendarEngine.routineFor(3, 4))
         assertEquals(5, TrainingCalendarEngine.nextRescheduleDay(2, 2, emptySet()))
     }
+
+    @Test fun extraRepsAreAcceptedButNeverTriggerAutomaticProgression() {
+        val extra = TrainingSessionRecord("extra", "2026-12-04", listOf(
+            TrainingSetRecord(8, 10, TechniqueStatus.CLEAN, 3),
+            TrainingSetRecord(8, 8, TechniqueStatus.CLEAN, 3)
+        ))
+        val result = TrainingProgressionEngine.evaluate(base, listOf(solid("previous"), extra), ready, 2)
+        assertEquals(ProgressionAction.HOLD, result.action)
+        assertEquals(base, result.nextPlan)
+    }
+
 }

@@ -65,3 +65,19 @@ Fecha: 2026-12-05. Esta entrega amplía Alpha 3 sin afirmar certificación Andro
 ## Criterio de etiqueta
 
 Alpha 4 es **candidata de integración de código**. No es APK compilada, no está instalada y no está certificada hasta completar CI y pruebas reales.
+
+
+---
+
+# Anexo R1 — Remediación posterior a la prueba de uso
+
+Los cambios de este anexo pertenecen a la candidata `3.0-alpha4-r1-candidate`; no estaban en la primera Alpha4. Ver `CUARTEL_V3_ALPHA4_R1_REMEDIACION.md` para criterios y límites.
+
+- Ejecución de serie continua con conteo de ciclos guiados, corrección de reps al final y sin confirmación manual repetida.
+- GIF 3D local original para flexiones inclinadas (85 frames interpolados, 10–20 ms por frame), sincronizado con el temporizador.
+- Instrucciones por variante para flexiones, flexiones pike, zancada atrás y goblet squat.
+- Descanso base según ejercicio, ajuste por esfuerzo y opción de continuar al recuperar control.
+- Catálogo alimentario ampliado a 82 items; 13 menús; búsqueda y diario editable con cantidades/macros.
+- Explicaciones del calendario y de las repeticiones limpias, controles de recuperación más claros y reinicio completo confirmado.
+
+No equivale a certificación: compilación de Android, JUnit en CI e instalación/prueba real siguen pendientes.

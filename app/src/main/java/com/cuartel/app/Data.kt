@@ -8,6 +8,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import com.cuartel.app.domain.ActivityBand
+import com.cuartel.app.domain.AppendOnlyLog
+import java.io.File
 import com.cuartel.app.domain.NutritionEngine
 import com.cuartel.app.domain.NutritionGoal
 import com.cuartel.app.domain.NutritionInput
@@ -27,15 +29,68 @@ val GOAL_HELP = listOf(
 )
 
 class Store(ctx: Context) {
-    private val sp = ctx.getSharedPreferences("cuartel", Context.MODE_PRIVATE)
-    fun get(k: String, d: String = ""): String = sp.getString(k, d) ?: d
-    fun put(k: String, v: String) { sp.edit().putString(k, v).apply() }
+    private val appContext = ctx.applicationContext
+    private val sp = appContext.getSharedPreferences("cuartel", Context.MODE_PRIVATE)
+    private val trainingLog = AppendOnlyLog(File(appContext.filesDir, "cuartel_training_history_v1.log"))
+    private val lifecycleLog = AppendOnlyLog(File(appContext.filesDir, "cuartel_session_lifecycle_v1.log"))
+
+    init {
+        migrateLegacyLog("training_history", trainingLog)
+        migrateLegacyLog("session_lifecycle", lifecycleLog)
+    }
+
+    private fun migrateLegacyLog(key: String, log: AppendOnlyLog) {
+        val legacy = sp.getString(key, null)
+        if (!legacy.isNullOrBlank()) {
+            val legacyContent = legacy.trimEnd()
+            val currentContent = log.read()
+            val legacyAlreadyPresent = currentContent == legacyContent || currentContent.startsWith(legacyContent + "\n")
+            if (!legacyAlreadyPresent) log.replace(legacyContent)
+            sp.edit().remove(key).commit()
+        }
+    }
+
+    fun get(k: String, d: String = ""): String = when (k) {
+        "training_history" -> trainingLog.read().ifBlank { d }
+        "session_lifecycle" -> lifecycleLog.read().ifBlank { d }
+        else -> sp.getString(k, d) ?: d
+    }
+
+    fun put(k: String, v: String) {
+        when (k) {
+            "training_history" -> trainingLog.replace(v)
+            "session_lifecycle" -> lifecycleLog.replace(v)
+            else -> sp.edit().putString(k, v).apply()
+        }
+    }
+
     fun getSet(k: String): Set<String> = sp.getStringSet(k, emptySet())?.toSet() ?: emptySet()
     fun putSet(k: String, v: Set<String>) { sp.edit().putStringSet(k, v).apply() }
+
+    /** training_history y session_lifecycle son append-only; maxLines se ignora deliberadamente. */
     fun appendLine(k: String, line: String, maxLines: Int = 1500) {
-        val existing = sp.getString(k, "") ?: ""
-        val rows = (existing.lineSequence().filter { it.isNotBlank() } + sequenceOf(line)).toList().takeLast(maxLines)
-        sp.edit().putString(k, rows.joinToString("\n")).apply()
+        when (k) {
+            "training_history" -> trainingLog.append(line)
+            "session_lifecycle" -> lifecycleLog.append(line)
+            else -> synchronized(sp) {
+                val existing = sp.getString(k, "") ?: ""
+                val limit = maxLines.coerceAtLeast(1)
+                val rows = (existing.lineSequence().filter { it.isNotBlank() } + sequenceOf(line)).toList().takeLast(limit)
+                sp.edit().putString(k, rows.joinToString("\n")).apply()
+            }
+        }
+    }
+
+    fun appendUniqueLine(k: String, line: String, identity: String): Boolean = when (k) {
+        "training_history" -> trainingLog.appendUnique(line, identity)
+        "session_lifecycle" -> lifecycleLog.appendUnique(line, identity)
+        else -> throw IllegalArgumentException("La escritura idempotente solo está habilitada para registros de sesión")
+    }
+
+    fun clearAll() {
+        trainingLog.clear()
+        lifecycleLog.clear()
+        sp.edit().clear().commit()
     }
 }
 
@@ -86,6 +141,14 @@ fun routineFor(daysPerWeek: Int, dow: Int): String? =
     TrainingCalendarEngine.routineFor(daysPerWeek, dow)
 
 // ---------- Motor de progresión ----------
+fun defaultRestSeconds(exerciseName: String): Int = when (exerciseName) {
+    "Sentadilla búlgara", "Goblet squat", "Peso muerto rumano", "Zancada atrás asistida" -> 120
+    "Flexiones", "Fondos de tríceps", "Flexiones pike", "Flexiones declinadas",
+    "Remo unilateral", "Remo con mochila", "Press militar" -> 120
+    "Curl de bíceps", "Pájaros inclinados", "Dead bug" -> 75
+    else -> 90
+}
+
 data class Prog(
     val reps: Int = 8, val sets: Int = 3, val rest: Int = 90,
     val tempo: Int = 0, val level: Int = 0
@@ -101,10 +164,12 @@ data class Prog(
 
 fun progOf(s: Store, name: String, lvl: Int): Prog {
     val v = s.get("p_$name")
-    val raw = if (v.isEmpty()) Prog(level = lvl) else Prog.dec(v)
+    val raw = if (v.isEmpty()) Prog(level = lvl, rest = defaultRestSeconds(name)) else Prog.dec(v)
+    // Migra el antiguo valor universal de 90 s a una referencia inicial por ejercicio.
+    val migratedRest = if (raw.rest == 90 && defaultRestSeconds(name) != 90) defaultRestSeconds(name) else raw.rest
     return raw.copy(
         reps = raw.reps.coerceIn(4, 30), sets = raw.sets.coerceIn(1, 5),
-        rest = raw.rest.coerceIn(30, 300), tempo = raw.tempo.coerceIn(0, 1), level = raw.level.coerceIn(0, 2)
+        rest = migratedRest.coerceIn(30, 300), tempo = raw.tempo.coerceIn(0, 1), level = raw.level.coerceIn(0, 2)
     )
 }
 
@@ -116,11 +181,11 @@ private fun e(n: String, eq: String, a: String, b: String, c: String, err: Strin
     Ex(n, eq, listOf(a, b, c), s.toList(), err)
 
 val EXS = listOf(
-    e("Flexiones", "Tabla de flexiones", "Inclinadas: manos en la pared o la cama", "Normales en el suelo", "Pies elevados y bajada lenta",
-        "No dejes caer la cadera.",
-        "Manos al ancho de los hombros, cuerpo recto como una tabla.",
-        "Baja doblando los codos hasta casi tocar el suelo con el pecho.",
-        "Empuja el suelo y sube sin arquear la espalda."),
+    e("Flexiones", "Pared o superficie fija y estable", "Inclinadas: manos en pared o apoyo firme", "Normales en el suelo", "Pies elevados y bajada lenta",
+        "No dejes caer la cadera ni adelantes la cabeza para alcanzar el apoyo.",
+        "Nivel 1: coloca las manos en una pared o superficie fija, firme y que no se deslice.",
+        "Da pasos atrás hasta formar una línea recta de cabeza a talones; abdomen firme.",
+        "Flexiona los codos acercando el pecho al apoyo y empuja para volver. Mantén los codos a unos 30–45° del torso."),
     e("Fondos de tríceps", "Silla", "Pies en el suelo", "Pies sobre otra silla", "Una pierna levantada",
         "No abras los codos ni te encojas de hombros.",
         "Siéntate en el borde de la silla y apoya las manos a los lados de la cadera.",
@@ -188,6 +253,45 @@ val EXS = listOf(
         "Regresa al centro y alterna lados con control.")
 )
 
+fun stepsFor(ex: Ex, level: Int): List<String> = when (ex.name) {
+    "Flexiones" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf(
+            "Coloca las manos sobre una pared o un apoyo rígido y estable, aproximadamente a la altura del pecho.",
+            "Aléjate hasta que el cuerpo forme una línea recta desde la cabeza hasta los talones.",
+            "Flexiona los codos y acerca el pecho al apoyo; mantén el abdomen firme.",
+            "Empuja el apoyo para volver. No hundas la cadera ni bloquees los codos con violencia."
+        )
+        1 -> listOf(
+            "Coloca las manos en el suelo, un poco más abiertas que los hombros.",
+            "Extiende las piernas y mantén cabeza, espalda y cadera alineadas.",
+            "Baja el pecho hacia el suelo doblando los codos, sin hundir la zona lumbar.",
+            "Empuja el suelo hasta volver a la posición inicial."
+        )
+        else -> listOf(
+            "Apoya los pies en una superficie firme que no se mueva y coloca las manos en el suelo.",
+            "Mantén el cuerpo alineado y el abdomen activo; evita arquear la espalda.",
+            "Baja el pecho entre las manos con un recorrido que puedas controlar.",
+            "Empuja el suelo y vuelve arriba sin perder la alineación."
+        )
+    }
+    "Flexiones pike" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf("Coloca manos y pies en el suelo y eleva la cadera formando una V invertida.", "Mantén las rodillas ligeramente flexionadas si lo necesitas.", "Lleva la cabeza hacia el espacio entre las manos doblando los codos.", "Empuja el suelo y vuelve a la V sin hundir la zona lumbar.")
+        1 -> listOf("Eleva los pies sobre una superficie baja y estable.", "Mantén la cadera alta y las manos firmes en el suelo.", "Baja la cabeza entre las manos sin dejar que los codos se abran demasiado.", "Empuja el suelo para regresar a la posición inicial.")
+        else -> listOf("Coloca los pies en un apoyo firme junto a una pared, solo si ya dominas la variante anterior.", "Mantén el tronco estable y la cadera elevada.", "Flexiona los codos y baja la cabeza de forma controlada.", "Empuja para volver; detente si pierdes el equilibrio.")
+    }
+    "Zancada atrás asistida" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf("Ponte junto a una pared o apoyo que no se mueva y úsalo para equilibrarte.", "Da un paso corto hacia atrás y apoya la punta del pie.", "Flexiona ambas rodillas solo hasta donde mantengas equilibrio y control.", "Empuja con el pie delantero para volver y alterna lados.")
+        1 -> listOf("Ponte de pie con los pies al ancho de las caderas.", "Da un paso atrás y baja manteniendo el tronco estable.", "La rodilla delantera sigue la dirección de los dedos del pie.", "Empuja el suelo para volver y alterna lados.")
+        else -> listOf("Sujeta dos botellas ligeras solo si la variante libre es estable.", "Da un paso atrás sin perder el apoyo del pie delantero.", "Baja lentamente manteniendo la rodilla alineada.", "Vuelve arriba con control y alterna lados.")
+    }
+    "Goblet squat" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf("Pies aproximadamente al ancho de los hombros; brazos al frente para equilibrarte.", "Lleva la cadera atrás y abajo, sin levantar los talones.", "Baja solo hasta donde la espalda y las rodillas se mantengan controladas.", "Empuja el suelo con todo el pie para levantarte.")
+        1 -> listOf("Abraza una mochila ligera y bien cerrada contra el pecho.", "Pies firmes y abdomen activo; inicia llevando cadera atrás y abajo.", "Deja que las rodillas sigan la dirección de los pies.", "Sube empujando el suelo sin redondear la espalda.")
+        else -> listOf("Aumenta un poco la carga de la mochila, sin objetos sueltos.", "Mantén la carga pegada al pecho y el torso estable.", "Baja con control y sin despegar los talones.", "Sube con el mismo control. Detente si cambia la postura.")
+    }
+    else -> ex.steps
+}
+
 val ROUTINES: Map<String, Pair<String, List<String>>> = mapOf(
     "A" to ("Cuerpo completo A" to listOf("Flexiones", "Zancada atrás asistida", "Remo unilateral", "Dead bug")),
     "B" to ("Cuerpo completo B" to listOf("Goblet squat", "Press militar", "Remo con mochila", "Peso muerto rumano", "Dead bug")),
@@ -213,39 +317,92 @@ data class Food(
 val CATS = listOf("Proteínas", "Carbos", "Grasas", "Verduras y frutas", "Bebidas")
 
 val FOODS = listOf(
+    // Proteínas y platos de origen animal / legumbres
     Food("Huevo", "1 unidad", 70, 6, 1, 5, 0, 1),
+    Food("Huevo revuelto", "2 unidades con poco aceite", 180, 12, 1, 14, 0, 1),
     Food("Pollo muslo", "1 presa cocida", 210, 22, 0, 13, 0, 2),
     Food("Pechuga de pollo", "1 filete (una palma)", 165, 31, 0, 4, 0, 3),
+    Food("Pechuga desmechada", "½ taza", 135, 26, 0, 3, 0, 3),
+    Food("Pollo cadera sin piel", "1 porción cocida (150 g)", 250, 33, 0, 12, 0, 2),
     Food("Atún en lata", "1 lata pequeña", 110, 24, 0, 1, 0, 3),
+    Food("Atún en agua", "1 lata escurrida", 100, 23, 0, 1, 0, 3),
     Food("Sardina en lata", "1 lata", 190, 22, 0, 11, 0, 2),
+    Food("Sardina en salsa de tomate", "1 lata", 170, 20, 5, 9, 0, 2),
+    Food("Carne de res asada", "1 porción (120 g)", 250, 32, 0, 13, 0, 3),
+    Food("Carne de res guisada", "1 porción (120 g)", 270, 29, 3, 15, 0, 3),
     Food("Carne molida guisada", "½ taza", 230, 20, 3, 15, 0, 3),
+    Food("Carne molida asada", "½ taza (100 g)", 250, 26, 0, 16, 0, 3),
+    Food("Lomo de cerdo", "1 porción a la plancha (120 g)", 230, 32, 0, 10, 0, 3),
+    Food("Chuleta de cerdo", "1 porción cocida", 300, 29, 0, 19, 0, 3),
     Food("Hígado de res", "1 filete (una palma)", 140, 20, 4, 4, 0, 1),
+    Food("Pescado a la plancha", "1 filete mediano", 180, 24, 0, 8, 0, 3),
     Food("Pescado frito", "1 mojarra pequeña", 250, 22, 5, 15, 0, 2),
     Food("Frijoles", "1 taza cocidos", 230, 15, 40, 1, 0, 1),
     Food("Lentejas", "1 taza cocidas", 230, 18, 40, 1, 0, 1),
     Food("Garbanzos", "1 taza cocidos", 270, 14, 45, 4, 0, 1),
-    Food("Queso fresco", "1 rebanada gruesa", 100, 7, 1, 8, 0, 2),
     Food("Soya texturizada", "½ taza hidratada", 80, 10, 6, 1, 0, 1),
+    Food("Queso fresco", "1 rebanada gruesa", 100, 7, 1, 8, 0, 2),
+    Food("Queso campesino", "1 porción (50 g)", 150, 10, 1, 12, 0, 2),
+    Food("Yogur natural", "1 vaso (200 ml)", 130, 7, 12, 5, 0, 2),
+    // Cereales, tubérculos y preparaciones comunes
     Food("Arroz", "½ taza cocido", 100, 2, 22, 0, 1, 1),
+    Food("Arroz integral", "½ taza cocido", 110, 2, 23, 1, 1, 1),
     Food("Pasta", "½ taza cocida", 110, 4, 22, 1, 1, 1),
     Food("Papa", "1 mediana cocida", 160, 4, 37, 0, 1, 1),
+    Food("Papa criolla", "1 taza cocida", 170, 4, 38, 0, 1, 1),
     Food("Yuca", "½ taza cocida", 165, 1, 39, 0, 1, 1),
     Food("Plátano", "1 unidad", 150, 1, 38, 0, 1, 1),
+    Food("Tajadas de plátano maduro", "1 porción", 200, 2, 35, 8, 1, 1),
+    Food("Patacón", "1 unidad mediana", 180, 2, 30, 6, 1, 1),
     Food("Tortilla de maíz", "1 unidad", 60, 2, 12, 1, 1, 1),
     Food("Arepa", "1 mediana", 170, 4, 30, 3, 1, 1),
     Food("Pan", "1 rebanada", 80, 3, 14, 1, 1, 1),
     Food("Avena", "1 taza cocida", 160, 6, 28, 3, 1, 1),
+    Food("Avena en hojuelas", "½ taza seca", 150, 5, 27, 3, 1, 1),
+    Food("Mazorca desgranada", "1 taza cocida", 130, 4, 28, 2, 1, 1),
+    Food("Tamal", "1 unidad mediana", 450, 18, 50, 20, 1, 2),
+    Food("Empanada de carne", "1 unidad mediana", 250, 8, 30, 11, 1, 1),
+    Food("Pan de bono", "1 unidad", 180, 4, 24, 8, 1, 1),
+    Food("Buñuelo", "1 unidad mediana", 220, 5, 25, 11, 1, 1),
+    // Grasas y acompañamientos
     Food("Maní", "1 puñado", 170, 7, 5, 14, 2, 1),
+    Food("Nueces", "1 puñado pequeño (30 g)", 180, 4, 4, 18, 2, 3),
     Food("Aceite", "1 cucharada", 120, 0, 0, 14, 2, 1),
     Food("Aguacate", "½ unidad", 160, 2, 9, 15, 2, 2),
+    Food("Mantequilla", "1 cucharadita", 35, 0, 0, 4, 2, 1),
+    Food("Mayonesa", "1 cucharada", 90, 0, 0, 10, 2, 1),
+    // Verduras y frutas
     Food("Ensalada", "1 plato (repollo, tomate, zanahoria)", 35, 1, 7, 0, 3, 1),
+    Food("Tomate", "1 unidad mediana", 22, 1, 5, 0, 3, 1),
+    Food("Zanahoria", "1 unidad mediana", 25, 1, 6, 0, 3, 1),
+    Food("Pepino", "1 taza", 16, 1, 4, 0, 3, 1),
+    Food("Lechuga", "1 taza", 5, 0, 1, 0, 3, 1),
+    Food("Repollo", "1 taza", 22, 1, 5, 0, 3, 1),
+    Food("Espinaca", "1 taza", 7, 1, 1, 0, 3, 1),
+    Food("Brócoli", "1 taza cocida", 55, 4, 11, 1, 3, 2),
     Food("Fruta", "1 unidad o taza (papaya, naranja, sandía)", 70, 1, 18, 0, 3, 1),
+    Food("Banano", "1 unidad mediana", 105, 1, 27, 0, 3, 1),
+    Food("Manzana", "1 unidad mediana", 95, 0, 25, 0, 3, 2),
+    Food("Papaya", "1 taza", 55, 1, 14, 0, 3, 1),
+    Food("Mango", "½ unidad", 70, 1, 18, 0, 3, 2),
+    Food("Naranja", "1 unidad mediana", 60, 1, 15, 0, 3, 1),
+    Food("Piña", "1 taza", 80, 1, 21, 0, 3, 2),
+    Food("Guayaba", "1 unidad", 40, 1, 9, 0, 3, 1),
+    Food("Sandía", "1 taza", 45, 1, 11, 0, 3, 1),
+    // Bebidas
     Food("Agua", "1 vaso", 0, 0, 0, 0, 4, 1),
     Food("Café negro", "1 taza", 5, 0, 1, 0, 4, 1),
+    Food("Té sin azúcar", "1 taza", 0, 0, 0, 0, 4, 1),
     Food("Leche", "1 vaso", 120, 8, 12, 5, 4, 2),
     Food("Avena líquida", "1 vaso (con leche)", 150, 6, 25, 3, 4, 1),
+    Food("Chocolate con leche", "1 taza", 190, 8, 27, 6, 4, 2),
     Food("Aguapanela", "1 vaso", 110, 0, 28, 0, 4, 1),
+    Food("Jugo natural sin azúcar", "1 vaso", 90, 1, 22, 0, 4, 2),
     Food("Jugo con azúcar", "1 vaso", 120, 0, 30, 0, 4, 1),
+    Food("Tinto con azúcar", "1 taza", 20, 0, 5, 0, 4, 1),
+    Food("Yogur bebible", "1 botella pequeña", 170, 7, 28, 3, 4, 2),
+    Food("Kumis", "1 vaso", 180, 6, 26, 5, 4, 2),
+    Food("Agua de coco", "1 vaso", 45, 0, 9, 0, 4, 2),
     Food("Gaseosa", "1 vaso (mejor evitarla)", 100, 0, 26, 0, 4, 1)
 )
 
@@ -290,8 +447,73 @@ val MENUS_REST = listOf(
     ))
 )
 
-val MENU_EMERG = Menu("Sin presupuesto (menos de 2 USD)", listOf(
+// Más combinaciones económicas para evitar que el menú se repita siempre.
+val MENUS_TRAIN_EXTRA = listOf(
+    Menu("Pollo, arroz y lentejas", listOf(
+        meal("Desayuno", "Arepa" to 1, "Huevo" to 2, "Leche" to 1, "Banano" to 1),
+        meal("Almuerzo", "Arroz" to 2, "Pollo cadera sin piel" to 1, "Lentejas" to 1, "Ensalada" to 1),
+        meal("Merienda", "Yogur natural" to 1, "Avena en hojuelas" to 1),
+        meal("Cena", "Papa criolla" to 1, "Atún en agua" to 1, "Tomate" to 1)
+    )),
+    Menu("Carne y papa", listOf(
+        meal("Desayuno", "Avena líquida" to 1, "Huevo" to 2, "Pan" to 2),
+        meal("Almuerzo", "Papa" to 1, "Carne de res guisada" to 1, "Arroz" to 1, "Repollo" to 1),
+        meal("Merienda", "Papaya" to 1, "Maní" to 1),
+        meal("Cena", "Frijoles" to 1, "Arroz integral" to 1, "Huevo" to 2)
+    )),
+    Menu("Cerdo y plátano", listOf(
+        meal("Desayuno", "Arepa" to 1, "Queso campesino" to 1, "Huevo" to 2),
+        meal("Almuerzo", "Lomo de cerdo" to 1, "Plátano" to 1, "Ensalada" to 1),
+        meal("Merienda", "Banano" to 1, "Leche" to 1),
+        meal("Cena", "Lentejas" to 1, "Arroz" to 2, "Tomate" to 1)
+    )),
+    Menu("Pescado y yuca", listOf(
+        meal("Desayuno", "Pan" to 2, "Huevo" to 2, "Chocolate con leche" to 1),
+        meal("Almuerzo", "Pescado a la plancha" to 1, "Yuca" to 1, "Ensalada" to 1),
+        meal("Merienda", "Naranja" to 1, "Yogur natural" to 1),
+        meal("Cena", "Arroz" to 2, "Sardina en salsa de tomate" to 1, "Pepino" to 1)
+    ))
+)
+
+val MENUS_REST_EXTRA = listOf(
+    Menu("Huevo, papa y fríjol", listOf(
+        meal("Desayuno", "Huevo" to 2, "Arepa" to 1, "Café negro" to 1),
+        meal("Almuerzo", "Frijoles" to 1, "Papa criolla" to 1, "Ensalada" to 1),
+        meal("Cena", "Atún en agua" to 1, "Yuca" to 1, "Tomate" to 1)
+    )),
+    Menu("Pollo desmechado", listOf(
+        meal("Desayuno", "Avena" to 1, "Banano" to 1, "Huevo" to 2),
+        meal("Almuerzo", "Pechuga desmechada" to 1, "Arroz" to 2, "Brócoli" to 1),
+        meal("Cena", "Lentejas" to 1, "Arepa" to 1, "Aguacate" to 1)
+    )),
+    Menu("Sardina y arroz", listOf(
+        meal("Desayuno", "Pan" to 2, "Queso fresco" to 1, "Leche" to 1),
+        meal("Almuerzo", "Sardina en salsa de tomate" to 1, "Arroz" to 2, "Ensalada" to 1),
+        meal("Cena", "Frijoles" to 1, "Huevo" to 2, "Plátano" to 1)
+    ))
+)
+
+val MENU_EMERG = Menu("Muy económico · básico", listOf(
     meal("Desayuno", "Plátano" to 1, "Huevo" to 2),
     meal("Almuerzo", "Arroz" to 3, "Frijoles" to 1),
     meal("Cena", "Papa" to 2, "Huevo" to 2)
 ))
+
+
+val MENUS_ECONOMIC_EXTRA = listOf(
+    Menu("Muy económico · lentejas y arepa", listOf(
+        meal("Desayuno", "Arepa" to 1, "Huevo" to 2, "Café negro" to 1),
+        meal("Almuerzo", "Lentejas" to 1, "Arroz" to 2, "Ensalada" to 1),
+        meal("Cena", "Papa" to 1, "Huevo" to 2, "Tomate" to 1)
+    )),
+    Menu("Muy económico · fríjol y plátano", listOf(
+        meal("Desayuno", "Avena" to 1, "Huevo" to 2, "Banano" to 1),
+        meal("Almuerzo", "Frijoles" to 1, "Arroz" to 2, "Plátano" to 1),
+        meal("Cena", "Tortilla de maíz" to 2, "Queso fresco" to 1, "Tomate" to 1)
+    )),
+    Menu("Muy económico · huevo y papa", listOf(
+        meal("Desayuno", "Pan" to 2, "Huevo" to 2, "Leche" to 1),
+        meal("Almuerzo", "Papa" to 2, "Lentejas" to 1, "Ensalada" to 1),
+        meal("Cena", "Arroz" to 2, "Huevo" to 2, "Aguacate" to 1)
+    ))
+)

@@ -37,6 +37,8 @@ import com.cuartel.app.domain.SetPerformance
 import com.cuartel.app.domain.SetQuality
 import com.cuartel.app.domain.AnalyticsEngine
 import com.cuartel.app.domain.ExerciseSetEvent
+import com.cuartel.app.domain.SessionLifecycleEvent
+import com.cuartel.app.domain.SessionStatus
 import com.cuartel.app.domain.TechniqueStatus
 import com.cuartel.app.domain.TrainingSessionRecord
 import com.cuartel.app.domain.TrainingSetRecord
@@ -45,7 +47,11 @@ import com.cuartel.app.domain.RecoveryStatus
 import com.cuartel.app.domain.TrainingProgressionEngine
 import com.cuartel.app.domain.ProgressionAction
 import com.cuartel.app.domain.TrainingCalendarEngine
+import com.cuartel.app.domain.GuidedTempoEngine
 import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
+import java.text.SimpleDateFormat
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -67,16 +73,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Title(t: String) = Text(
     t, fontSize = 22.sp, fontWeight = FontWeight.Black, color = ORANGE,
-    modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)
+    letterSpacing = 0.5.sp,
+    modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
 )
 
 @Composable
 fun Box2(content: @Composable ColumnScope.() -> Unit) {
     Card(
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, OLIVE.copy(alpha = 0.32f)),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, OLIVE.copy(alpha = 0.48f)),
         colors = CardDefaults.cardColors(containerColor = CARD),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
     ) { Column(Modifier.padding(16.dp), content = content) }
 }
@@ -492,10 +499,19 @@ fun Main(store: Store, go: (String) -> Unit) {
         containerColor = BG,
         topBar = {
             Surface(color = Color(0xFF121813), tonalElevation = 2.dp) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("CUARTEL", color = ORANGE, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("◢", color = ORANGE, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                            Text("CUARTEL", color = ORANGE, fontWeight = FontWeight.Black, fontSize = 19.sp, letterSpacing = 0.8.sp)
+                        }
+                        Text("ENTRENAMIENTO PERSONAL", color = Color.Gray, fontSize = 9.sp, letterSpacing = 1.2.sp)
+                    }
                     Spacer(Modifier.weight(1f))
-                    Text("SISTEMA DE ENTRENAMIENTO · OFFLINE", color = OLIVE, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("OPERACIÓN OFFLINE", color = OLIVE, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
+                        Text("CUARTEL V3 · R1.1", color = ORANGE, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         },
@@ -532,7 +548,10 @@ fun Main(store: Store, go: (String) -> Unit) {
                 1 -> Hoy(store, prof, planned != null)
                 2 -> Progreso(store, prof)
                 3 -> Guia(prof)
-                else -> Perfil(prof, go)
+                else -> Perfil(prof, go) {
+                    store.clearAll()
+                    go("intro")
+                }
             }
         }
     }
@@ -546,38 +565,80 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
     var soreness by remember { mutableIntStateOf(store.get("soreness_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
     var fatigue by remember { mutableIntStateOf(store.get("fatigue_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
     var painToday by remember { mutableStateOf(store.get("pain_${today()}", "0") == "1") }
-    val readyToTrain = readiness > 1 && soreness < 5 && fatigue < 5 && !painToday
-    val week = remember {
+    val painStopToday = store.get("pain_stop_${today()}", "0") == "1"
+    var showOffDayDialog by remember { mutableStateOf(false) }
+    val readyToTrain = readiness > 1 && soreness < 5 && fatigue < 5 && !painToday && !painStopToday
+    val week = remember(today()) {
         (6 downTo 0).map { i ->
             val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -i)
             fmtDate(c) to "DLMMJVS"[c.get(Calendar.DAY_OF_WEEK) - 1].toString()
         }
     }
+    val nextMission = remember(today(), prof.daysPerWeek) {
+        val candidate = Calendar.getInstance()
+        var result: Pair<String, String>? = null
+        for (offset in 1..7) {
+            candidate.add(Calendar.DAY_OF_YEAR, 1)
+            val code = TrainingCalendarEngine.routineFor(prof.daysPerWeek, candidate.get(Calendar.DAY_OF_WEEK))
+            if (code != null) { result = fmtDate(candidate) to code; break }
+        }
+        result
+    }
+    val nextMissionLabel = nextMission?.let { (date, code) ->
+        val parsed = runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) }.getOrNull()
+        val dateText = parsed?.let { SimpleDateFormat("EEEE d 'de' MMMM", Locale("es", "CO")).format(it) } ?: date
+        "${dateText.replaceFirstChar { ch -> ch.uppercase() }} · ${ROUTINES.getValue(code).first}"
+    }
+    val displayRoutine = planned ?: rk
+    val firstExerciseName = ROUTINES[displayRoutine]?.second?.firstOrNull()
+    val firstExercise = EXS.firstOrNull { it.name == firstExerciseName }
+    val firstPlan = firstExercise?.let { progOf(store, it.name, 0) }
+
     Page {
-        Text("Buenas, ${prof.alias}", fontSize = 26.sp, fontWeight = FontWeight.Black)
-        Text("ESTADO · BASE OPERATIVA  //  FRECUENCIA ${prof.daysPerWeek} DÍAS", color = ORANGE, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
+        Text("Buenas, ${prof.alias}", fontSize = 28.sp, fontWeight = FontWeight.Black)
+        Text("BASE OPERATIVA  //  FRECUENCIA ${prof.daysPerWeek} DÍAS", color = ORANGE, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Spacer(Modifier.height(12.dp))
         Box2 {
-            Text(
-                when {
-                    doneToday -> "✅ Misión de hoy cumplida. ¡Buen trabajo!"
-                    planned != null -> "💪 Hoy es día de entrenamiento: ${ROUTINES.getValue(planned).first}"
-                    else -> "😴 Hoy toca descanso. Tu cuerpo crece mientras descansas."
-                },
-                fontSize = 17.sp
+            Text("ORDEN DEL DÍA", color = OLIVE, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.2.sp)
+            when {
+                doneToday -> Text("MISIÓN COMPLETADA", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                planned != null -> {
+                    Text("ENTRENAMIENTO PROGRAMADO", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Text(ROUTINES.getValue(planned).first, fontSize = 23.sp, fontWeight = FontWeight.Black)
+                }
+                else -> {
+                    Text("DÍA DE RECUPERACIÓN", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Text("Hoy no tienes una sesión programada. El descanso forma parte de tu plan de ${prof.daysPerWeek} días.")
+                    if (nextMissionLabel != null) Text("PRÓXIMA MISIÓN · $nextMissionLabel", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+            if (planned != null && !doneToday && !painStopToday && firstExercise != null && firstPlan != null) {
+                AnimatedExerciseDemo(firstExercise.name, firstPlan.level, Modifier.fillMaxWidth())
+                Text("Primer ejercicio: ${firstExercise.name} · ${firstExercise.levels[firstPlan.level.coerceIn(firstExercise.levels.indices)]}", color = Color.Gray, fontSize = 13.sp)
+            }
+            if (painStopToday) Text(
+                "SESIÓN BLOQUEADA HOY: se registró dolor durante el entrenamiento. No inicies otra sesión hoy.",
+                color = ORANGE, fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { if (planned == null) showOffDayDialog = true else onStart() },
+                enabled = readyToTrain && !doneToday,
+                modifier = Modifier.fillMaxWidth().height(66.dp), shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    when {
+                        doneToday -> "MISIÓN DE HOY COMPLETADA"
+                        painStopToday -> "SESIÓN BLOQUEADA POR DOLOR"
+                        !readyToTrain -> "DESCANSO RECOMENDADO"
+                        planned == null -> "SOLICITAR SESIÓN FUERA DEL PLAN"
+                        else -> "INICIAR MISIÓN"
+                    },
+                    fontSize = 17.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
+                )
+            }
+            if (!readyToTrain) Text("No inicies una sesión exigente con preparación muy baja, fatiga/molestias intensas o dolor declarado.", color = ORANGE, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = onStart, enabled = readyToTrain,
-            modifier = Modifier.fillMaxWidth().height(110.dp), shape = MaterialTheme.shapes.large
-        ) {
-            Text(
-                (if (!readyToTrain) "DESCANSO RECOMENDADO\n" else if (planned == null) "ENTRENAR IGUAL\n" else "INICIAR MISIÓN\n") + ROUTINES.getValue(rk).first,
-                fontSize = 23.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
-            )
-        }
-        if (!readyToTrain) Text("No inicies una sesión exigente con preparación muy baja, fatiga/molestias intensas o dolor declarado.", color = ORANGE, fontWeight = FontWeight.Bold)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
@@ -585,25 +646,39 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
             Text("Rutina:")
             ROUTINES.forEach { (k, v) -> Opt(v.first, rk == k) { onPick(k) } }
         }
-        Title("CONTROL DE RECUPERACIÓN")
-        Box2 {
-            Text("Antes de subir dificultad, registra cómo llegas hoy. Es una autoevaluación, no un diagnóstico.", color = Color.Gray)
-            Text("Preparación general", fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                (1..5).forEach { v -> Opt("$v", readiness == v) { readiness = v; store.put("readiness_${today()}", v.toString()) } }
+        if (planned != null && !doneToday) {
+            Title("CONTROL ANTES DE ENTRENAR")
+            Box2 {
+                Text("Llena esta autoevaluación al comenzar una sesión programada. No mide tu nivel físico ni lo sube por sí sola.", color = Color.Gray)
+                Text("Preparación general", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    (1..5).forEach { v -> Opt("$v", readiness == v) { readiness = v; store.put("readiness_${today()}", v.toString()) } }
+                }
+                Text("1 = muy baja · 5 = me siento muy bien", color = Color.Gray, fontSize = 12.sp)
+                Text("Molestia muscular / agujetas", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    (0..5).forEach { v -> Opt("$v", soreness == v) { soreness = v; store.put("soreness_${today()}", v.toString()) } }
+                }
+                Text("0 = ninguna · 5 = muy intensa", color = Color.Gray, fontSize = 12.sp)
+                Text("Fatiga general", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    (0..5).forEach { v -> Opt("$v", fatigue == v) { fatigue = v; store.put("fatigue_${today()}", v.toString()) } }
+                }
+                Text("0 = ninguna · 5 = muy intensa", color = Color.Gray, fontSize = 12.sp)
+                if (painStopToday) {
+                    Text("Dolor registrado durante la sesión. El entrenamiento queda bloqueado por el resto del día; no se puede quitar esta alerta desde el control diario.", color = ORANGE, fontWeight = FontWeight.Bold)
+                } else {
+                    Opt("Tengo dolor hoy", painToday, Modifier.fillMaxWidth()) {
+                        painToday = !painToday; store.put("pain_${today()}", if (painToday) "1" else "0")
+                    }
+                }
+                Text("El dolor no es una escala de esfuerzo: si aparece durante un movimiento, detén ese ejercicio.", color = Color.Gray, fontSize = 12.sp)
             }
-            Text("Molestia muscular / agujetas", fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                (0..5).forEach { v -> Opt("$v", soreness == v) { soreness = v; store.put("soreness_${today()}", v.toString()) } }
+        } else {
+            Title("RECUPERACIÓN")
+            Box2 {
+                Text("Hoy no tienes que completar la escala de preparación, agujetas ni fatiga. Es un día libre del calendario; descansa y vuelve a evaluar cómo llegas antes de tu próxima sesión.", color = Color.Gray)
             }
-            Text("Fatiga general", fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                (0..5).forEach { v -> Opt("$v", fatigue == v) { fatigue = v; store.put("fatigue_${today()}", v.toString()) } }
-            }
-            Opt("Tengo dolor hoy", painToday, Modifier.fillMaxWidth()) {
-                painToday = !painToday; store.put("pain_${today()}", if (painToday) "1" else "0")
-            }
-            Text("Preparación: 1 muy baja–5 alta. Molestia y fatiga: 0 ninguna–5 intensa. Con dolor, detén la sesión.", color = Color.Gray, fontSize = 12.sp)
         }
         Title("ESTA SEMANA")
         Row(
@@ -619,7 +694,20 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("Misiones cumplidas: ${days.size}", fontWeight = FontWeight.Bold)
+        Text("Misiones completadas: ${days.size}", fontWeight = FontWeight.Bold)
+    }
+    if (showOffDayDialog) {
+        AlertDialog(
+            onDismissRequest = { showOffDayDialog = false },
+            title = { Text("Hoy está marcado como recuperación") },
+            text = { Text("La próxima sesión programada es ${nextMissionLabel ?: "la siguiente fecha disponible"}. Si continúas, harás una sesión fuera del calendario; no necesitas compensar un día perdido. Continúa solo si estás recuperado y sin dolor.") },
+            confirmButton = {
+                TextButton(onClick = { showOffDayDialog = false; onStart() }) { Text("CONTINUAR") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOffDayDialog = false }) { Text("RESPETAR DESCANSO") }
+            }
+        )
     }
 }
 
@@ -634,8 +722,10 @@ fun Brief(rk: String, store: Store, prof: Profile, onBack: () -> Unit, onGo: () 
             val p = progOf(store, ex.name, 0)
             Box2 {
                 Text(ex.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("${p.sets} series x ${p.reps} reps · descanso ${p.rest} s · variante ${p.level + 1}", color = ORANGE)
+                AnimatedExerciseDemo(ex.name, p.level, Modifier.fillMaxWidth(0.92f).align(Alignment.CenterHorizontally))
+                Text("${p.sets} series x ${p.reps} repeticiones · descanso orientativo ${p.rest} s · variante ${p.level + 1}", color = ORANGE)
                 Text(ex.levels[p.level.coerceIn(ex.levels.indices)])
+                stepsFor(ex, p.level).forEachIndexed { index, instruction -> Text("${index + 1}. $instruction", color = Color.Gray, fontSize = 13.sp) }
             }
         }
         Text("Necesitas: " + exs.map { it.equip }.distinct().joinToString(", "), fontWeight = FontWeight.Bold)
@@ -650,44 +740,82 @@ fun Brief(rk: String, store: Store, prof: Profile, onBack: () -> Unit, onGo: () 
 @Composable
 fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<String>, Boolean) -> Unit) {
     val maxSessionSeconds = 75 * 60
-    val phases = listOf("BAJA" to 2, "PAUSA" to 1, "SUBE" to 2)
+    val phases = GuidedTempoEngine.standardPhases
     var ei by remember { mutableIntStateOf(0) }
     var si by remember { mutableIntStateOf(1) }
     var stage by remember { mutableStateOf("ready") }
     var phaseIndex by remember { mutableIntStateOf(0) }
     var phaseRemaining by remember { mutableIntStateOf(2) }
+    var movementProgress by remember { mutableFloatStateOf(0f) }
     var repCount by remember { mutableIntStateOf(0) }
     var restRemaining by remember { mutableIntStateOf(0) }
+    var restReason by remember { mutableStateOf("") }
+    var stopExplanation by remember { mutableStateOf("La sesión terminó antes de completar todas las tareas.") }
     var sessionSeconds by remember { mutableIntStateOf(0) }
     var quality by remember { mutableStateOf<SetQuality?>(null) }
     var rir by remember { mutableStateOf<Int?>(null) }
     var painReported by remember { mutableStateOf(false) }
     var total by remember { mutableIntStateOf(0) }
     var missionCompleted by remember { mutableStateOf(false) }
-    val sessionId = remember { System.currentTimeMillis().toString() }
+    var stopCause by remember { mutableStateOf(SessionStatus.PARTIAL) }
+    var sessionFinalized by remember { mutableStateOf(false) }
+    var lifecycleRecorded by remember { mutableStateOf(false) }
+    var hasSavedSet by remember { mutableStateOf(false) }
+    val sessionId = remember { UUID.randomUUID().toString() }
+    val sessionDate = remember { today() }
     val msgs = remember { mutableStateListOf<String>() }
     val sessionSets = remember(ei) { mutableStateListOf<SetPerformance>() }
 
     val ex = EXS.first { it.name == names[ei] }
     val prog = progOf(store, ex.name, 0)
 
+    fun recordSessionLifecycle(status: SessionStatus) {
+        if (lifecycleRecorded) return
+        try {
+            val lifecycle = SessionLifecycleEvent(sessionDate, status, sessionId)
+            store.appendUniqueLine("session_lifecycle", AnalyticsEngine.encodeLifecycle(lifecycle), sessionId)
+            lifecycleRecorded = true
+        } catch (error: Exception) {
+            msgs.add("No se pudo guardar el cierre de sesión: ${error.message ?: "error de almacenamiento"}. Se intentará de nuevo al finalizar.")
+        }
+    }
+
     LaunchedEffect(sessionSeconds, stage) {
         if (stage != "timeout" && sessionSeconds < maxSessionSeconds) {
             delay(1000)
             sessionSeconds++
-            if (sessionSeconds >= maxSessionSeconds) stage = "timeout"
+            if (sessionSeconds >= maxSessionSeconds) {
+                stopExplanation = "Se alcanzó el límite de 75 minutos. Se conserva el registro parcial."
+                stopCause = SessionStatus.STOPPED_TIMEOUT
+                recordSessionLifecycle(SessionStatus.STOPPED_TIMEOUT)
+                stage = "timeout"
+            }
         }
     }
 
     LaunchedEffect(stage, phaseIndex) {
         if (stage == "working") {
-            val duration = phases[phaseIndex].second
-            for (remaining in duration downTo 1) {
-                phaseRemaining = remaining
-                delay(1000)
+            val durationMs = phases[phaseIndex].seconds * 1000
+            val tickMs = 50L
+            var elapsedMs = 0
+            while (elapsedMs < durationMs && stage == "working") {
+                movementProgress = elapsedMs.toFloat() / durationMs.toFloat()
+                phaseRemaining = ((durationMs - elapsedMs + 999) / 1000).coerceAtLeast(0)
+                delay(tickMs)
+                elapsedMs += tickMs.toInt()
             }
             if (stage == "working") {
-                if (phaseIndex < phases.lastIndex) phaseIndex++ else stage = "confirm"
+                movementProgress = 0f
+                if (phaseIndex < phases.lastIndex) {
+                    phaseIndex++
+                } else {
+                    val next = GuidedTempoEngine.advance(phaseIndex, repCount, prog.reps)
+                    repCount = next.repetitionsCompleted
+                    phaseIndex = next.phaseIndex
+                    phaseRemaining = phases[phaseIndex].seconds
+                    // Alcanzar el objetivo no cierra la serie: el usuario puede registrar
+                    // repeticiones reales adicionales y terminar cuando corresponda.
+                }
             }
         }
     }
@@ -702,13 +830,23 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
         }
     }
 
-    fun finishMission() = onFinish(total, msgs.toList(), missionCompleted)
+    fun finishMission(completed: Boolean = missionCompleted) {
+        if (sessionFinalized) return
+        val status = when {
+            completed -> SessionStatus.COMPLETED
+            hasSavedSet -> stopCause
+            else -> SessionStatus.CANCELLED
+        }
+        recordSessionLifecycle(status)
+        sessionFinalized = true
+        onFinish(total, msgs.toList(), completed)
+    }
 
     fun evaluateLongitudinalProgression(): com.cuartel.app.domain.ProgressionDecision {
         val events = AnalyticsEngine.decode(store.get("training_history"))
             .filter { it.exercise == ex.name }
         val sessions = events.groupBy { it.sessionId }.entries
-            .sortedBy { it.key.toLongOrNull() ?: 0L }
+            .toList()
             .takeLast(2)
             .map { (id, rows) ->
                 TrainingSessionRecord(id, rows.first().date, rows.map {
@@ -734,64 +872,102 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
     }
 
     fun saveSet() {
-        val recordedQuality = quality ?: SetQuality.INVALID
-        val set = SetPerformance(prog.reps, repCount, recordedQuality, rir, painReported)
-        sessionSets.add(set)
-        total += repCount
-        val technique = when (recordedQuality) {
-            SetQuality.CLEAN -> TechniqueStatus.CLEAN
-            SetQuality.COMPENSATION -> TechniqueStatus.COMPENSATION
-            SetQuality.INVALID -> TechniqueStatus.INVALID
-        }
-        store.appendLine("training_history", AnalyticsEngine.encode(ExerciseSetEvent(
-            today(), sessionId, ex.name, prog.reps, repCount, technique, rir, painReported
-        )))
-        store.put(
-            "session_${today()}_${ex.name}",
-            sessionSets.joinToString(";") { item ->
-                "${item.plannedReps},${item.completedReps},${item.quality.name},${item.rir ?: ""},${item.painReported}"
+        if (stage != "review") return
+        stage = "saving" // bloquea una segunda pulsación antes de la recomposición
+        try {
+            val recordedQuality = quality ?: SetQuality.INVALID
+            val actualReps = repCount.coerceIn(0, 1000)
+            val set = SetPerformance(prog.reps, actualReps, recordedQuality, rir, painReported)
+            val technique = when (recordedQuality) {
+                SetQuality.CLEAN -> TechniqueStatus.CLEAN
+                SetQuality.COMPENSATION -> TechniqueStatus.COMPENSATION
+                SetQuality.INVALID -> TechniqueStatus.INVALID
             }
-        )
+            val eventId = "${sessionId}_${ei}_${si}"
+            val event = ExerciseSetEvent(
+                sessionDate, sessionId, ex.name, prog.reps, actualReps, technique, rir, painReported,
+                setIndex = si, eventId = eventId
+            )
+            val newlySaved = store.appendUniqueLine("training_history", AnalyticsEngine.encode(event), eventId)
+            if (sessionSets.size < si) sessionSets.add(set)
+            hasSavedSet = true
+            total = if (newlySaved) total + actualReps else {
+                AnalyticsEngine.decode(store.get("training_history"))
+                    .filter { it.sessionId == sessionId }
+                    .sumOf { it.actualReps }
+            }
+            store.put(
+                "session_${sessionId}_${ei}_${ex.name}",
+                sessionSets.joinToString(";") { item ->
+                    "${item.plannedReps},${item.completedReps},${item.quality.name},${item.rir ?: ""},${item.painReported}"
+                }
+            )
 
-        if (painReported) {
-            store.put("session_decision_${today()}_${ex.name}", SessionDecision.REVIEW.name)
-            val decision = evaluateLongitudinalProgression()
-            msgs.add("${ex.name}: ${decision.reason}")
-            stage = "timeout"
-            return
-        }
+            if (painReported) {
+                stopCause = SessionStatus.STOPPED_PAIN
+                store.put("pain_${today()}", "1")
+                store.put("pain_stop_${today()}", "1")
+                recordSessionLifecycle(SessionStatus.STOPPED_PAIN)
+                store.put("session_decision_${sessionId}_${ex.name}", SessionDecision.REVIEW.name)
+                val decision = evaluateLongitudinalProgression()
+                msgs.add("${ex.name}: ${decision.reason}")
+                stopExplanation = "Registraste dolor. La sesión se detuvo por seguridad; no repitas ese movimiento con dolor."
+                stage = "timeout"
+                return
+            }
 
-        if (si < prog.sets) {
-            si++
-            repCount = 0
-            quality = null
-            rir = null
-            painReported = false
-            phaseIndex = 0
-            restRemaining = prog.rest
-            stage = if (restRemaining > 0) "rest" else "ready"
-            return
-        }
+            val extraRest = when {
+                recordedQuality == SetQuality.INVALID -> 45
+                recordedQuality == SetQuality.COMPENSATION -> 30
+                rir == 0 -> 45
+                rir == 1 -> 30
+                else -> 0
+            }
+            val suggestedRest = (prog.rest + extraRest).coerceAtMost(240)
+            restReason = when {
+                extraRest > 0 -> "Descanso base ${prog.rest} s + ${extraRest} s por esfuerzo alto o deterioro de técnica. Es una guía, no una obligación rígida."
+                else -> "Descanso orientativo para este ejercicio: ${prog.rest} s. Puedes continuar antes cuando hayas recuperado el control."
+            }
 
-        val sessionResult = SessionEngine.evaluate(sessionSets)
-        store.put("session_decision_${today()}_${ex.name}", sessionResult.decision.name)
-        val progression = evaluateLongitudinalProgression()
-        msgs.add("${ex.name}: ${progression.reason}")
+            if (si < prog.sets) {
+                si++
+                repCount = 0
+                quality = null
+                rir = null
+                painReported = false
+                phaseIndex = 0
+                movementProgress = 0f
+                restRemaining = suggestedRest
+                stage = if (restRemaining > 0) "rest" else "ready"
+                return
+            }
 
-        if (ei + 1 >= names.size) {
-            missionCompleted = true
-            finishMission()
-        } else {
-            ei++
-            si = 1
-            repCount = 0
-            quality = null
-            rir = null
-            painReported = false
-            phaseIndex = 0
-            phaseRemaining = phases[0].second
-            restRemaining = prog.rest
-            stage = if (restRemaining > 0) "rest" else "ready"
+            val sessionResult = SessionEngine.evaluate(sessionSets)
+            store.put("session_decision_${sessionId}_${ex.name}", sessionResult.decision.name)
+            val progression = evaluateLongitudinalProgression()
+            msgs.add("${ex.name}: ${progression.reason}")
+
+            if (ei + 1 >= names.size) {
+                missionCompleted = true
+                finishMission(completed = true)
+            } else {
+                ei++
+                si = 1
+                repCount = 0
+                quality = null
+                rir = null
+                painReported = false
+                phaseIndex = 0
+                phaseRemaining = phases[0].seconds
+                movementProgress = 0f
+                val nextExercise = EXS.first { it.name == names[ei] }
+                restRemaining = maxOf(90, defaultRestSeconds(nextExercise.name))
+                restReason = "Recupera entre ejercicios. El siguiente movimiento tiene un descanso inicial orientativo de ${restRemaining} s."
+                stage = if (restRemaining > 0) "rest" else "ready"
+            }
+        } catch (error: Exception) {
+            msgs.add("No se pudo completar el guardado de esta serie: ${error.message ?: "error de almacenamiento"}. Revisa el registro antes de volver a intentarlo.")
+            stage = "review"
         }
     }
 
@@ -803,45 +979,49 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
         )
         Text(ex.name.uppercase(), fontSize = 26.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Text("VARIANTE ${prog.level + 1}/${ex.levels.size} · ${ex.levels[prog.level.coerceIn(ex.levels.indices)]}", color = ORANGE, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        val cycleProgress = GuidedTempoEngine.cycleProgress(phaseIndex, movementProgress)
         Box2 {
-            ExAnim(ex.name, Modifier.fillMaxWidth(0.85f).align(Alignment.CenterHorizontally))
-            ex.steps.forEachIndexed { i, line -> Text("${i + 1}. $line", modifier = Modifier.padding(top = 4.dp)) }
+            AnimatedExerciseDemo(
+                ex.name, prog.level,
+                Modifier.fillMaxWidth(0.96f).align(Alignment.CenterHorizontally),
+                cycleProgress = if (stage == "working") cycleProgress else null
+            )
+            Text("EQUIPO · ${ex.equip}", color = OLIVE, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            stepsFor(ex, prog.level).forEachIndexed { i, line -> Text("${i + 1}. $line", modifier = Modifier.padding(top = 4.dp)) }
             Text("⚠ ${ex.mistake}", color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-            Text("Tempo guiado 2-1-2. La app marca el tiempo; no detecta ni verifica tu movimiento.", color = Color.Gray, fontSize = 13.sp)
+            Text("Ritmo guiado: BAJA 2 s · PAUSA 1 s · SUBE 2 s. El contador registra ciclos temporizados; no detecta tu cuerpo ni verifica la técnica.", color = Color.Gray, fontSize = 13.sp)
         }
         when (stage) {
             "ready" -> Box2 {
                 Text("SERIE $si/${prog.sets}", color = ORANGE, fontWeight = FontWeight.Black)
-                Text("Objetivo: ${prog.reps} repeticiones · descanso ${prog.rest} s")
+                Text("Objetivo: ${prog.reps} repeticiones · descanso orientativo ${prog.rest} s")
                 Text("¿Estás listo para comenzar? Inicia solo cuando tengas espacio, apoyo y respiración controlados.")
-                Button(onClick = { repCount = 0; phaseIndex = 0; phaseRemaining = phases[0].second; stage = "working" }, modifier = Modifier.fillMaxWidth().height(58.dp)) {
+                Button(onClick = { repCount = 0; phaseIndex = 0; phaseRemaining = phases[0].seconds; movementProgress = 0f; stage = "working" }, modifier = Modifier.fillMaxWidth().height(58.dp)) {
                     Text("ESTOY LISTO · INICIAR SERIE", fontWeight = FontWeight.Black)
                 }
             }
             "working" -> Box2 {
-                Text("SERIE $si/${prog.sets} · REPETICIÓN ${repCount + 1}/${prog.reps}", color = ORANGE, fontWeight = FontWeight.Black)
-                Text(phases[phaseIndex].first, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                Text("SERIE $si/${prog.sets} · REPETICIÓN ${repCount + 1}", color = ORANGE, fontWeight = FontWeight.Black)
+                Text(phases[phaseIndex].cue, fontSize = 34.sp, fontWeight = FontWeight.Black)
                 Text("${phaseRemaining} s", fontSize = 48.sp, fontWeight = FontWeight.Black)
-                Text("Mantén el control. No aceleres para alcanzar el número.")
-                OutlinedButton(onClick = { stage = "review" }, modifier = Modifier.fillMaxWidth()) { Text("TERMINAR SERIE AQUÍ") }
-            }
-            "confirm" -> Box2 {
-                Text("¿Completaste esta repetición con el recorrido y el tempo indicados?", fontWeight = FontWeight.Bold)
-                Button(onClick = {
-                    repCount++
-                    if (repCount >= prog.reps) stage = "review" else { phaseIndex = 0; phaseRemaining = phases[0].second; stage = "working" }
-                }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("CONFIRMAR REPETICIÓN") }
-                OutlinedButton(onClick = { phaseIndex = 0; phaseRemaining = phases[0].second; stage = "working" }, modifier = Modifier.fillMaxWidth()) { Text("REPETIR CICLO") }
-                OutlinedButton(onClick = { stage = "review" }, modifier = Modifier.fillMaxWidth()) { Text("TERMINAR SERIE AQUÍ") }
+                Text("Repeticiones registradas por tempo: $repCount · Objetivo inicial: ${prog.reps}. El objetivo no detiene la serie; termina cuando corresponda sin forzar repeticiones adicionales.")
+                if (repCount >= prog.reps) Text("OBJETIVO ALCANZADO · Mantén la técnica. Puedes terminar aquí o continuar solo si aún puedes hacerlo con control.", color = OLIVE, fontWeight = FontWeight.Bold)
+                OutlinedButton(onClick = { movementProgress = 0f; stage = "review" }, modifier = Modifier.fillMaxWidth()) { Text("TERMINAR SERIE") }
             }
             "review" -> Box2 {
                 Text("REGISTRO DE SERIE $si", color = ORANGE, fontWeight = FontWeight.Black)
-                Text("Repeticiones confirmadas: $repCount / ${prog.reps}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("¿Cómo estuvo la técnica?")
-                Opt("Limpia y controlada", quality == SetQuality.CLEAN, Modifier.fillMaxWidth()) { quality = SetQuality.CLEAN }
-                Opt("Hubo compensaciones", quality == SetQuality.COMPENSATION, Modifier.fillMaxWidth()) { quality = SetQuality.COMPENSATION }
-                Opt("Perdí la postura", quality == SetQuality.INVALID, Modifier.fillMaxWidth()) { quality = SetQuality.INVALID }
-                Text("¿Cuántas repeticiones más te quedaban?", modifier = Modifier.padding(top = 8.dp))
+                Text("Repeticiones reales registradas: $repCount · Objetivo inicial: ${prog.reps}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Ajusta el número si no terminaste un ciclo completo:", color = Color.Gray, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { repCount = (repCount - 1).coerceAtLeast(0) }, enabled = repCount > 0) { Text("−") }
+                    Text("$repCount", fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 18.dp))
+                    OutlinedButton(onClick = { repCount = (repCount + 1).coerceAtMost(1000) }, enabled = repCount < 1000) { Text("+") }
+                }
+                Text("¿Cómo terminó tu técnica?", fontWeight = FontWeight.Bold)
+                Opt("Se mantuvo controlada", quality == SetQuality.CLEAN, Modifier.fillMaxWidth()) { quality = SetQuality.CLEAN }
+                Opt("Se deterioró al final", quality == SetQuality.COMPENSATION, Modifier.fillMaxWidth()) { quality = SetQuality.COMPENSATION }
+                Opt("Perdí la postura o el recorrido", quality == SetQuality.INVALID, Modifier.fillMaxWidth()) { quality = SetQuality.INVALID }
+                Text("¿Cuántas repeticiones más podrías haber hecho sin perder la técnica?", modifier = Modifier.padding(top = 8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0, 1, 2, 3).forEach { value -> Opt(if (value == 3) "3+" else "$value", rir == value) { rir = value } }
                 }
@@ -851,15 +1031,21 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
                     Text(if (painReported) "GUARDAR Y DETENER SESIÓN" else "GUARDAR SERIE", fontWeight = FontWeight.Black)
                 }
             }
+            "saving" -> Box2 {
+                CircularProgressIndicator(color = ORANGE)
+                Text("GUARDANDO SERIE", color = ORANGE, fontWeight = FontWeight.Black)
+                Text("El registro se está escribiendo una sola vez en el historial local.", color = Color.Gray)
+            }
             "rest" -> Box2 {
                 Text("RECUPERACIÓN", color = ORANGE, fontWeight = FontWeight.Black)
                 Text("$restRemaining s", fontSize = 48.sp, fontWeight = FontWeight.Black)
-                Text("Respira y espera a recuperar el control. El descanso no es tiempo perdido.")
+                Text(restReason.ifBlank { "Respira y recupera el control antes de comenzar." })
+                Text("El temporizador es una referencia; no estás obligado a esperar si ya recuperaste el control.", color = Color.Gray, fontSize = 12.sp)
                 OutlinedButton(onClick = { restRemaining = 0; stage = "ready" }, modifier = Modifier.fillMaxWidth()) { Text("YA ESTOY RECUPERADO") }
             }
             "timeout" -> Box2 {
                 Text("SESIÓN DETENIDA", color = ORANGE, fontWeight = FontWeight.Black)
-                Text("Se alcanzó el límite de 75 minutos o la sesión se detuvo por seguridad.")
+                Text(stopExplanation)
                 Button(onClick = { finishMission() }, modifier = Modifier.fillMaxWidth()) { Text("FINALIZAR Y GUARDAR RESUMEN") }
             }
         }
@@ -911,6 +1097,7 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
     var cat by remember { mutableIntStateOf(0) }
     var selectedFoodName by remember { mutableStateOf("") }
     var pendingQuantity by remember { mutableIntStateOf(1) }
+    var foodQuery by remember { mutableStateOf("") }
 
     fun bump(name: String, d: Int) {
         val n = ((log[name] ?: 0) + d).coerceAtLeast(0)
@@ -919,10 +1106,13 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
     }
 
     val doy = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+    val trainingMenus = MENUS_TRAIN + MENUS_TRAIN_EXTRA
+    val recoveryMenus = MENUS_REST + MENUS_REST_EXTRA
+    val economicMenus = listOf(MENU_EMERG) + MENUS_ECONOMIC_EXTRA
     val menu = when {
-        emergency -> MENU_EMERG
-        training -> MENUS_TRAIN[(doy + shift) % MENUS_TRAIN.size]
-        else -> MENUS_REST[(doy + shift) % MENUS_REST.size]
+        emergency -> economicMenus[(doy + shift) % economicMenus.size]
+        training -> trainingMenus[(doy + shift) % trainingMenus.size]
+        else -> recoveryMenus[(doy + shift) % recoveryMenus.size]
     }
     val kcal = FOODS.sumOf { (log[it.name] ?: 0) * it.kcal }
     val prot = FOODS.sumOf { (log[it.name] ?: 0) * it.prot }
@@ -943,6 +1133,33 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
             Bar("Energía", kcal, t.kcal, "kcal")
             Bar("Proteína", prot, t.prot, "g")
             Bar("Agua", water, 8, "vasos")
+        }
+        Title("REGISTRO DE CONSUMO · HOY")
+        val consumedFoods = FOODS.filter { (log[it.name] ?: 0) > 0 }
+        if (consumedFoods.isEmpty()) {
+            Box2 { Text("Todavía no has registrado alimentos. Aquí aparecerá cada consumo confirmado.", color = Color.Gray) }
+        } else {
+            Box2 {
+                consumedFoods.forEach { food ->
+                    val quantity = log[food.name] ?: 0
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("$quantity × ${food.name}", fontWeight = FontWeight.Bold)
+                            Text("${food.unit} · ${quantity * food.kcal} kcal · ${quantity * food.prot} g proteína", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { bump(food.name, -1) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("−") }
+                                Text("$quantity", fontWeight = FontWeight.Bold)
+                                TextButton(onClick = { bump(food.name, 1) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("+") }
+                            }
+                            TextButton(onClick = { bump(food.name, -quantity) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Eliminar", color = ORANGE, fontSize = 11.sp) }
+                        }
+                    }
+                    if (food != consumedFoods.last()) Divider(color = TRACK)
+                }
+                Text("Puedes corregir cantidades o eliminar un registro si te equivocaste. Los totales se actualizan al instante.", color = Color.Gray, fontSize = 12.sp)
+            }
         }
 
         Title("MENÚ SUGERIDO: ${menu.title}")
@@ -969,15 +1186,24 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { shift++ }) { Text("Otro menú") }
-            Opt("Sin presupuesto", emergency) { emergency = !emergency }
+            Opt("Menú económico", emergency) { emergency = !emergency; shift = 0 }
         }
 
         Title("REGISTRAR OTRA COMIDA")
-        Text("Primero selecciona el alimento, ajusta la cantidad y confirma el consumo real. Los $ son referencias de costo, no precios exactos.", color = Color.Gray)
+        Text("Selecciona un alimento, ajusta la porción y confirma solo lo que consumiste. Calorías, proteína y costos son referencias aproximadas; cambian con la receta, marca y preparación.", color = Color.Gray)
+        OutlinedTextField(
+            value = foodQuery,
+            onValueChange = { foodQuery = it },
+            label = { Text("Buscar alimento") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+        )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CATS.forEachIndexed { i, c -> Opt(c, cat == i) { cat = i } }
         }
-        FOODS.filter { it.cat == cat }.forEach { f ->
+        val filteredFoods = FOODS.filter { it.cat == cat && it.name.contains(foodQuery.trim(), ignoreCase = true) }
+        if (filteredFoods.isEmpty()) Text("No hay coincidencias en esta categoría.", color = Color.Gray)
+        filteredFoods.forEach { f ->
             val q = log[f.name] ?: 0
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -985,7 +1211,7 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
                     Text("${f.unit} · ${f.kcal} kcal · ${f.prot} g prot · registrado: $q", fontSize = 12.sp, color = Color.Gray)
                     if (q > 0) Text("Ya registraste $q porción(es) hoy. Añade solo lo que consumiste adicionalmente y que no esté incluido en un menú confirmado.", fontSize = 11.sp, color = ORANGE)
                 }
-                OutlinedButton(onClick = { selectedFoodName = f.name; pendingQuantity = 1 }) { Text("Seleccionar") }
+                OutlinedButton(onClick = { selectedFoodName = f.name; pendingQuantity = 1 }) { Text(if (selectedFoodName == f.name) "Seleccionado" else "Seleccionar") }
             }
         }
         val pendingFood = FOODS.firstOrNull { it.name == selectedFoodName }
@@ -1009,12 +1235,15 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
 // ---------- Historial, analítica y calendario ----------
 @Composable
 fun Progreso(store: Store, prof: Profile) {
-    val events = remember { AnalyticsEngine.decode(store.get("training_history")) }
-    val recentStart = remember {
+    val historySnapshot = store.get("training_history")
+    val lifecycleSnapshot = store.get("session_lifecycle")
+    val events = remember(historySnapshot) { AnalyticsEngine.decode(historySnapshot) }
+    val lifecycle = remember(lifecycleSnapshot) { AnalyticsEngine.decodeLifecycle(lifecycleSnapshot) }
+    val recentStart = remember(today()) {
         val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -6); fmtDate(c)
     }
-    val week = AnalyticsEngine.summarize(events, recentStart)
-    val all = AnalyticsEngine.summarize(events)
+    val week = AnalyticsEngine.summarize(events, recentStart, lifecycle)
+    val all = AnalyticsEngine.summarize(events, lifecycle = lifecycle)
     val todayCalendar = Calendar.getInstance()
     val todayDow = todayCalendar.get(Calendar.DAY_OF_WEEK)
     val dayNames = mapOf(
@@ -1057,7 +1286,21 @@ fun Progreso(store: Store, prof: Profile) {
                 Column(Modifier.padding(12.dp)) { Text("ALERTAS DE DOLOR", color = Color.Gray, fontSize = 12.sp); Text("${week.painFlags}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = if (week.painFlags > 0) ORANGE else Color.White) }
             }
         }
-        Title("VOLUMEN LIMPIO · ÚLTIMOS 7 DÍAS")
+        Text(
+            "ESTADO DE SESIONES · 7 DÍAS", color = ORANGE, fontWeight = FontWeight.Black,
+            modifier = Modifier.padding(top = 12.dp, bottom = 5.dp)
+        )
+        Text(
+            "Completas: ${week.completedSessionCount}   ·   Parciales: ${week.partialSessionCount}   ·   Detenidas: ${week.stoppedSessionCount}",
+            fontWeight = FontWeight.Bold
+        )
+        Text("Las sesiones detenidas por dolor o por tiempo también cuentan como parciales; la cifra de detenidas las identifica dentro de ese grupo.", color = Color.Gray, fontSize = 11.sp)
+        if (week.unclassifiedSessionCount > 0) Text(
+            "${week.unclassifiedSessionCount} sesión(es) antiguas no tienen estado de cierre guardado; se conservan como historial sin clasificarlas retroactivamente.",
+            color = Color.Gray, fontSize = 12.sp
+        )
+        Title("REPETICIONES LIMPIAS · ÚLTIMOS 7 DÍAS")
+        Text("Suma las repeticiones que registraste como controladas y sin dolor en cada día. No es peso levantado ni volumen muscular medido.", color = Color.Gray, fontSize = 13.sp)
         val dayTotals = (6 downTo 0).map { offset ->
             val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -offset)
             val date = fmtDate(c)
@@ -1097,6 +1340,10 @@ fun Progreso(store: Store, prof: Profile) {
                 Text(day.label)
             }
         }
+        if (nextPlan != null) {
+            Text("SIGUIENTE SESIÓN PROGRAMADA", color = ORANGE, fontWeight = FontWeight.Black)
+            Text("${nextPlan.first} · ${ROUTINES.getValue(nextPlan.second).first}", fontWeight = FontWeight.Bold)
+        }
         OutlinedButton(onClick = {
             nextPlan?.let { (date, code) ->
                 store.put("replanned_date", date)
@@ -1105,12 +1352,12 @@ fun Progreso(store: Store, prof: Profile) {
                 savedReplanRoutine = code
             }
         }, modifier = Modifier.fillMaxWidth(), enabled = nextPlan != null) {
-            Text("GUARDAR FECHA DE PRÓXIMA MISIÓN")
+            Text("GUARDAR RECORDATORIO DE LA PRÓXIMA SESIÓN")
         }
         if (savedReplanDate.isNotBlank() && savedReplanRoutine in ROUTINES.keys) {
-            Text("Próxima misión guardada: $savedReplanDate · ${ROUTINES.getValue(savedReplanRoutine).first}. Se mostrará en Inicio ese día.", color = ORANGE)
+            Text("Recordatorio guardado: $savedReplanDate · ${ROUTINES.getValue(savedReplanRoutine).first}.", color = ORANGE)
         }
-        Text("Esta programación es una fecha de recordatorio; revisa tu recuperación el mismo día antes de entrenar.", color = Color.Gray, fontSize = 12.sp)
+        Text("Esta fecha sale del calendario semanal (por ejemplo, lunes/miércoles/viernes). Guardar el recordatorio no reprograma automáticamente una sesión perdida. La recuperación se revisa antes de entrenar.", color = Color.Gray, fontSize = 12.sp)
         Text("Las barras muestran repeticiones limpias confirmadas manualmente; no son mediciones de cámara.", color = Color.Gray, fontSize = 12.sp)
     }
 }
@@ -1182,7 +1429,8 @@ fun Guia(prof: Profile) {
 }
 
 @Composable
-fun Perfil(prof: Profile, go: (String) -> Unit) {
+fun Perfil(prof: Profile, go: (String) -> Unit, onReset: () -> Unit) {
+    var showResetDialog by remember { mutableStateOf(false) }
     Page {
         Title("PERFIL")
         Box2 {
@@ -1194,9 +1442,20 @@ fun Perfil(prof: Profile, go: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Button(onClick = { go("ficha") }, modifier = Modifier.fillMaxWidth()) { Text("Actualizar mis datos") }
         OutlinedButton(onClick = { go("pruebas") }, modifier = Modifier.fillMaxWidth()) { Text("Repetir evaluación física") }
-        Text(
-            "La app conserva los registros en este teléfono. Las calorías son estimaciones iniciales y se deben ajustar con la evolución real.",
-            color = Color.Gray, modifier = Modifier.padding(top = 16.dp)
+        Text("Repetir la evaluación conserva tu perfil y el historial. Usa el reinicio completo solo cuando quieras borrar todos los datos locales y volver a la inducción.", color = Color.Gray, modifier = Modifier.padding(top = 16.dp))
+        OutlinedButton(onClick = { showResetDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("REINICIAR CUARTEL DESDE CERO", color = ORANGE) }
+    }
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("¿Reiniciar CUARTEL desde cero?") },
+            text = { Text("Esta acción elimina perfil, evaluaciones, sesiones, progresión, calendario y registros de alimentación guardados en este teléfono. No se puede deshacer. La aplicación volverá a la inducción inicial.") },
+            confirmButton = {
+                TextButton(onClick = { showResetDialog = false; onReset() }) { Text("BORRAR Y REINICIAR", color = ORANGE) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) { Text("CANCELAR") }
+            }
         )
     }
 }

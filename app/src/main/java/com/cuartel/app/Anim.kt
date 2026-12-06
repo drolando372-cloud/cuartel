@@ -1,5 +1,10 @@
 package com.cuartel.app
 
+import android.content.Context
+import android.graphics.Movie
+import android.os.SystemClock
+import android.view.View
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -146,5 +151,55 @@ fun ExAnim(name: String, modifier: Modifier = Modifier) {
         ln(sh, el, ORANGE, 2.4f); ln(el, hand, ORANGE, 2.4f)
         drawCircle(Color.White, 4.2f * s, m(head))
         if (an.weight) drawCircle(ORANGE, 2.8f * s, m(hand))
+    }
+}
+
+
+/** Reproduce GIFs locales sin librerías externas ni conexión a internet. */
+private class LocalGifView(context: Context, assetPath: String) : View(context) {
+    private val movie: Movie? = runCatching {
+        context.assets.open(assetPath).use { Movie.decodeStream(it) }
+    }.getOrNull()
+    private val startedAt = SystemClock.uptimeMillis()
+    var normalizedProgress: Float? = null
+        set(value) { field = value?.coerceIn(0f, 1f); invalidate() }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val clip = movie ?: return
+        val duration = clip.duration().takeIf { it > 0 } ?: 1600
+        val time = normalizedProgress?.let { (it * duration).toInt() }
+            ?: ((SystemClock.uptimeMillis() - startedAt) % duration).toInt()
+        clip.setTime(time)
+        val frameW = clip.width().coerceAtLeast(1)
+        val frameH = clip.height().coerceAtLeast(1)
+        val scale = minOf(width.toFloat() / frameW, height.toFloat() / frameH)
+        if (scale <= 0f) return
+        val dx = (width - frameW * scale) / 2f
+        val dy = (height - frameH * scale) / 2f
+        canvas.save()
+        canvas.scale(scale, scale)
+        canvas.translate(dx / scale, dy / scale)
+        clip.draw(canvas, 0f, 0f)
+        canvas.restore()
+        if (normalizedProgress == null) postInvalidateDelayed(16L)
+    }
+}
+
+@Composable
+fun AnimatedExerciseDemo(
+    name: String,
+    variation: Int,
+    modifier: Modifier = Modifier,
+    cycleProgress: Float? = null
+) {
+    if (name == "Flexiones" && variation == 0) {
+        AndroidView(
+            factory = { context -> LocalGifView(context, "animations/flexiones_inclinadas.gif") },
+            update = { it.normalizedProgress = cycleProgress },
+            modifier = modifier.aspectRatio(355f / 267f)
+        )
+    } else {
+        ExAnim(name, modifier)
     }
 }

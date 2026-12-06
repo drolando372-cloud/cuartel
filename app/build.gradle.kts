@@ -11,8 +11,8 @@ android {
         applicationId = "com.cuartel.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.0-alpha4-r1.1-candidate"
+        versionCode = 9
+        versionName = "3.0-alpha4-r1.2-candidate"
     }
 
     signingConfigs {

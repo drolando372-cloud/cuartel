@@ -4,18 +4,23 @@ Fecha de corte: 5 de diciembre de 2026.
 
 ## Estado actual
 
-**Alpha4 R1.1 — candidata de remediación; compilación Android y certificación física pendientes.** Esta revisión consolida la integridad del historial, el registro de repeticiones reales, la clasificación de cierres de sesión y la protección frente al doble guardado.
+**Alpha4 R1.2 — candidata de desarrollo; compilación Android y certificación física pendientes.** Conserva la integridad de datos de R1.1 y añade la misión inicial de adaptación, una portada centrada en la sesión, calendario consciente de la última fecha real, búsqueda global de alimentos y escenas de animación por variante funcional.
 
-| Área | Estado R1.1 | Lo que todavía debe verificarse |
+| Área | Estado R1.2 | Lo que todavía debe verificarse |
 |---|---|---|
 | M1 Evaluación | Se conserva la evaluación previa | Recorrido inicial completo y repetición de evaluación sin pérdida del historial |
-| M2 Entrenador | Ciclos de tempo continuos; serie finalizada por el usuario; reps reales por encima del objetivo admitidas | Compilación Compose y prueba física de todas las variantes |
-| M3 Progresión/recuperación | Las reps extra se conservan, pero no activan progresión; se mantiene la evaluación conservadora | Validación longitudinal en teléfono y verificación de cada transición |
-| M4 Nutrición | Catálogo, menús y diario R1 se conservan | Verificación de porciones y deduplicación entre menú y registro manual siguen pendientes |
+| M2 Entrenador | Ciclos de tempo continuos y ahora sincronizados con la animación; instrucciones específicas en variantes principales | Revisión física de cada escena, postura y recorrido |
+| M3 Progresión/recuperación | Primera sesión de adaptación, volumen inicial conservador y bloqueo de sesiones demasiado próximas por fecha real | Validar reprogramación y recuperación en el teléfono |
+| M4 Nutrición | Búsqueda global independizada de la categoría; menús y diario se conservan | Verificar resultados, porciones y deduplicación entre menú/manual |
 | M5 Historial | Registro append-only, migración desde preferencias antiguas, eventos idempotentes y estado de cierre | Prueba prolongada de almacenamiento en dispositivo y revisión de analítica real |
 | M6 Cámara | No implementada | No hay cámara, análisis de pose ni detección automática |
-| M7 Identidad visual | Se conserva el estado R1 | Rediseño visual integral y biblioteca 3D de todos los ejercicios pendientes |
+| M7 Identidad visual | Inicio reorganizado por misión; catálogo de 14 escenas 2D con variantes de apoyo/postura | Mejorar anatomía visual y revisar cada variante en dispositivo; aún no es 3D |
 | M8 Certificación | Motores y persistencia probados en compilación Kotlin aislada | GitHub Actions, APK, instalación y matriz física pendientes |
+
+## Cambios R1.2
+
+- Consulta `docs/CUARTEL_V3_ALPHA4_R1_2_IMPLEMENTACION.md` para el inventario de 14 ejercicios, las reglas de variantes y el comportamiento de Inicio, adaptación, calendario y nutrición.
+- Changelog: `docs/CHANGELOG_R1_2.md`.
 
 ## Cambios R1.1
 
@@ -51,7 +56,9 @@ Fecha de corte: 5 de diciembre de 2026.
 - `Data.kt` compiló con dobles mínimos de `Context`, `SharedPreferences` y `Color`.
 - Prueba integrada del almacenamiento con dobles Android: migración de historial antiguo sin salto final, conservación de más de 1.500 filas, lectura tras recrear `Store` y eliminación de archivos en el reinicio total.
 - Se agregaron pruebas JUnit para estos comportamientos y regresiones.
-- 44 pruebas de dominio se ejecutaron en un runner Kotlin aislado: 44 PASS. Este runner comprueba las funciones de prueba, pero no sustituye la ejecución oficial con Gradle/JUnit.
+- R1.2: los motores puros compilaron con `kotlinc`; 51 pruebas de dominio existentes/actualizadas se ejecutaron mediante un runner Kotlin de compatibilidad: 51 PASS. Este runner no sustituye la ejecución oficial con Gradle/JUnit.
+- R1.2: 7 comprobaciones smoke de geometría animada PASS; catálogo base 14/14; se añadieron 6 pruebas JUnit de variantes para Actions.
+- R1.2: 133 comprobaciones exhaustivas del calendario PASS (rotación, orden de rutinas y separación mínima); se incorporaron 7 casos JUnit. La integración oficial sigue pendiente de Actions.
 
 **No se ejecutó `gradle testDebugUnitTest assembleDebug`**: este entorno no tiene Gradle instalado, Gradle Wrapper ni Android SDK. Por tanto no se certifica compilación Compose ni se declara el APK como probado.
 
@@ -59,10 +66,10 @@ Fecha de corte: 5 de diciembre de 2026.
 
 - El contador usa ciclos de tempo autoinformados; no detecta el cuerpo ni verifica biomecánica.
 - Si una sesión se detiene por dolor, la app guarda una alerta diaria y bloquea el inicio de otra sesión hasta el día siguiente.
-- No se implementaron voz, cámara, reprogramación automática completa ni migración Room. R1 no tenía Room ni una base de datos Room que migrar; R1.1 mantiene el modelo de persistencia compatible y mueve únicamente los dos historiales a archivos locales.
+- No se implementaron voz, cámara ni una reprogramación adaptativa completa basada en fatiga y disponibilidad. R1.2 sí reprograma una sesión adelantada: persiste desplazamiento y rotación al guardar una serie real, y revierte el cambio si aparece dolor en la sesión. No se introduce Room porque R1 no contenía una base de datos Room que migrar.
 - No se ha resuelto la deduplicación de comida entre un menú confirmado y un registro manual coincidente.
-- La animación 3D original sigue limitada a flexiones inclinadas; no se duplica ese GIF en otros ejercicios.
+- Las escenas se mantienen esquemáticas en 2D y todavía requieren una revisión física completa; no se afirma que todas las posturas hayan sido certificadas.
 
 ## Criterio de entrega
 
-R1.1 es una **candidata de código**. No reemplazar la versión instalada ni llamarla estable hasta que GitHub Actions pase `testDebugUnitTest` y `assembleDebug`, se instale el APK descargado y se complete la matriz de pruebas en el dispositivo.
+R1.2 es una **candidata de código** sobre la base R1.1. No reemplazar la versión instalada ni llamarla estable hasta que GitHub Actions pase `testDebugUnitTest` y `assembleDebug`, se instale el APK descargado y se complete la matriz de pruebas en el dispositivo.

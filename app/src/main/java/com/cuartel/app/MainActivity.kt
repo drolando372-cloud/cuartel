@@ -50,6 +50,7 @@ import com.cuartel.app.domain.TrainingCalendarEngine
 import com.cuartel.app.domain.GuidedTempoEngine
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.text.SimpleDateFormat
 import kotlin.math.roundToInt
@@ -131,8 +132,37 @@ fun App() {
         "intro" -> Intro { go("ficha") }
         "ficha" -> Ficha(store) { go(if (store.get("onboarded") == "1") "done" else "pruebas") }
         "pruebas" -> Pruebas(store) { go("resultado") }
-        "resultado" -> Resultado(store) { store.put("onboarded", "1"); go("done") }
+        "resultado" -> Resultado(store) {
+            if (store.get("onboarded") != "1") {
+                store.put("initial_adaptation_pending", "1")
+                store.put("initial_adaptation_created", today())
+                store.put("onboarded", "1")
+            }
+            go("done")
+        }
         else -> Main(store) { go(it) }
+    }
+}
+
+/** Diferencia entre fechas locales yyyy-MM-dd; null cuando alguna fecha no es válida. */
+fun daysBetweenDateStrings(fromDate: String, toDate: String): Int? {
+    if (fromDate.isBlank() || toDate.isBlank()) return null
+    val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val from = runCatching { format.parse(fromDate) }.getOrNull() ?: return null
+    val to = runCatching { format.parse(toDate) }.getOrNull() ?: return null
+    return ((to.time - from.time) / 86_400_000L).toInt()
+}
+
+fun nextRoutineAfter(currentRoutine: String, daysPerWeek: Int): String = when (daysPerWeek.coerceIn(2, 3)) {
+    2 -> "D"
+    else -> when (currentRoutine) {
+        "A" -> "B"
+        "B" -> "C"
+        "C" -> "A"
+        else -> "A"
     }
 }
 
@@ -483,14 +513,38 @@ fun Resultado(store: Store, onDone: () -> Unit) {
 @Composable
 fun Main(store: Store, go: (String) -> Unit) {
     val prof = remember { loadProfile(store) }
+    // Migración de perfiles anteriores a R1.2 que ya terminaron la evaluación,
+    // pero aún no tienen ninguna sesión registrada.
+    val hasAnyTraining = store.get("training_history").isNotBlank() ||
+        store.get("last_training_session_date").isNotBlank() || store.getSet("days").isNotEmpty()
+    if (store.get("onboarded") == "1" && store.get("initial_adaptation_pending") != "1" &&
+        store.get("initial_adaptation_completed").isBlank() && !hasAnyTraining) {
+        store.put("initial_adaptation_pending", "1")
+        store.put("initial_adaptation_created", today())
+    }
     val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+    val lastTrainingDate = store.get("last_training_session_date")
+    val daysSinceLastTraining = daysBetweenDateStrings(lastTrainingDate, today())
+    val recoveryWindowActive = daysSinceLastTraining != null && daysSinceLastTraining < 2
+    val initialAdaptationPending = store.get("initial_adaptation_pending") == "1"
+    val scheduleShift = store.get("schedule_shift_days", "0").toIntOrNull() ?: 0
+    val scheduleRotation = store.get("schedule_routine_rotation", "0").toIntOrNull() ?: 0
     val savedReplanDate = store.get("replanned_date")
     val savedReplanRoutine = store.get("replanned_routine")
-    val planned = if (savedReplanDate == today() && savedReplanRoutine in ROUTINES.keys) savedReplanRoutine
-        else routineFor(prof.daysPerWeek, dow)
+    val planned = when {
+        recoveryWindowActive -> null
+        initialAdaptationPending -> if (prof.daysPerWeek == 2) "D" else "A"
+        savedReplanDate == today() && savedReplanRoutine in ROUTINES.keys -> savedReplanRoutine
+        else -> TrainingCalendarEngine.routineForShifted(prof.daysPerWeek, dow, scheduleShift, scheduleRotation)
+    }
+    val trainingToday = planned != null || initialAdaptationPending || store.get("last_training_session_date") == today()
     var tab by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf("home") }
-    var rk by remember { mutableStateOf(planned ?: "A") }
+    val lastRoutine = store.get("last_training_routine")
+    val nextSequenceRoutine = nextRoutineAfter(lastRoutine, prof.daysPerWeek)
+    var rk by remember(planned, prof.daysPerWeek, lastRoutine) {
+        mutableStateOf(planned ?: nextSequenceRoutine)
+    }
     var total by remember { mutableIntStateOf(0) }
     var msgs by remember { mutableStateOf(listOf<String>()) }
     var missionCompleted by remember { mutableStateOf(false) }
@@ -510,7 +564,7 @@ fun Main(store: Store, go: (String) -> Unit) {
                     Spacer(Modifier.weight(1f))
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("OPERACIÓN OFFLINE", color = OLIVE, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
-                        Text("CUARTEL V3 · R1.1", color = ORANGE, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("CUARTEL V3 · R1.2", color = ORANGE, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -530,13 +584,59 @@ fun Main(store: Store, go: (String) -> Unit) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
                 0 -> when (screen) {
-                    "home" -> Home(store, prof, rk, planned, { rk = it }) { screen = "brief" }
+                    "home" -> Home(store, prof, rk, planned) { offDayOverride ->
+                        store.put("active_session_routine", rk)
+                        if (offDayOverride) {
+                            store.put("active_offday_override", "1")
+                            store.put("active_previous_routine", lastRoutine)
+                            store.put("active_previous_shift", store.get("schedule_shift_days", "0"))
+                            store.put("active_previous_rotation", store.get("schedule_routine_rotation", "0"))
+                            store.put("active_previous_replanned_date", store.get("replanned_date"))
+                            store.put("active_previous_replanned_routine", store.get("replanned_routine"))
+                            store.put("pending_offday_replan", "1")
+                            store.put("pending_offday_origin_date", today())
+                            store.put("pending_offday_next_routine", nextRoutineAfter(rk, prof.daysPerWeek))
+                        } else {
+                            store.put("active_offday_override", "0")
+                            store.put("pending_offday_replan", "0")
+                        }
+                        screen = "brief"
+                    }
                     "brief" -> Brief(rk, store, prof, { screen = "home" }) { screen = "exec" }
                     "exec" -> Exec(ROUTINES.getValue(rk).second, store, prof) { t, m, completed ->
                         total = t; msgs = m; missionCompleted = completed; screen = "debrief"
                     }
                     else -> Debrief(total, msgs, missionCompleted) { feel ->
-                        if (missionCompleted) store.putSet("days", store.getSet("days") + today())
+                        val sessionWasPerformed = missionCompleted || total > 0
+                        if (!sessionWasPerformed && store.get("pending_offday_replan") == "1") {
+                            store.put("pending_offday_replan", "0")
+                            store.put("pending_offday_origin_date", "")
+                            store.put("pending_offday_next_routine", "")
+                        }
+                        if (store.get("active_offday_override") == "1") {
+                            store.put("active_offday_override", "0")
+                            store.put("active_previous_routine", "")
+                            store.put("active_previous_shift", "")
+                            store.put("active_previous_rotation", "")
+                            store.put("active_previous_replanned_date", "")
+                            store.put("active_previous_replanned_routine", "")
+                        }
+                        if (sessionWasPerformed) store.put("last_training_session_date", today())
+                        if (store.get("active_offday_override") == "1" && store.get("pain_stop_${today()}") != "1") {
+                            store.put("active_offday_override", "0")
+                            store.put("active_previous_routine", "")
+                            store.put("active_previous_shift", "")
+                            store.put("active_previous_rotation", "")
+                            store.put("active_previous_replanned_date", "")
+                            store.put("active_previous_replanned_routine", "")
+                        }
+                        if (missionCompleted) {
+                            store.putSet("days", store.getSet("days") + today())
+                            if (store.get("initial_adaptation_pending") == "1") {
+                                store.put("initial_adaptation_pending", "0")
+                                store.put("initial_adaptation_completed", today())
+                            }
+                        }
                         store.put("feel_" + today(), feel.toString())
                         if (store.get("replanned_date") == today()) {
                             store.put("replanned_date", "")
@@ -545,7 +645,7 @@ fun Main(store: Store, go: (String) -> Unit) {
                         screen = "home"
                     }
                 }
-                1 -> Hoy(store, prof, planned != null)
+                1 -> Hoy(store, prof, trainingToday)
                 2 -> Progreso(store, prof)
                 3 -> Guia(prof)
                 else -> Perfil(prof, go) {
@@ -558,31 +658,34 @@ fun Main(store: Store, go: (String) -> Unit) {
 }
 
 @Composable
-fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (String) -> Unit, onStart: () -> Unit) {
+fun Home(store: Store, prof: Profile, rk: String, planned: String?, onStart: (offDayOverride: Boolean) -> Unit) {
     val days = store.getSet("days")
     val doneToday = today() in days
-    var readiness by remember { mutableIntStateOf(store.get("readiness_${today()}", "3").toIntOrNull()?.coerceIn(1, 5) ?: 3) }
-    var soreness by remember { mutableIntStateOf(store.get("soreness_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
-    var fatigue by remember { mutableIntStateOf(store.get("fatigue_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
-    var painToday by remember { mutableStateOf(store.get("pain_${today()}", "0") == "1") }
-    val painStopToday = store.get("pain_stop_${today()}", "0") == "1"
+    val lastTrainingDate = store.get("last_training_session_date")
+    val daysSinceLastTraining = daysBetweenDateStrings(lastTrainingDate, today())
+    val cooldownActive = daysSinceLastTraining != null && daysSinceLastTraining < 2
+    val initialAdaptation = store.get("initial_adaptation_pending") == "1"
+    val painStopToday = store.get("pain_stop_${today()}") == "1"
+    var readiness by remember(today()) { mutableIntStateOf(store.get("readiness_${today()}", "3").toIntOrNull()?.coerceIn(1, 5) ?: 3) }
+    var soreness by remember(today()) { mutableIntStateOf(store.get("soreness_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
+    var fatigue by remember(today()) { mutableIntStateOf(store.get("fatigue_${today()}", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2) }
+    var painToday by remember(today()) { mutableStateOf(store.get("pain_${today()}", "0") == "1") }
     var showOffDayDialog by remember { mutableStateOf(false) }
     val readyToTrain = readiness > 1 && soreness < 5 && fatigue < 5 && !painToday && !painStopToday
-    val week = remember(today()) {
-        (6 downTo 0).map { i ->
-            val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -i)
-            fmtDate(c) to "DLMMJVS"[c.get(Calendar.DAY_OF_WEEK) - 1].toString()
-        }
+    val canStart = readyToTrain && !doneToday && !cooldownActive
+    val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+    val scheduleShift = store.get("schedule_shift_days", "0").toIntOrNull() ?: 0
+    val scheduleRotation = store.get("schedule_routine_rotation", "0").toIntOrNull() ?: 0
+    val minimumDaysAhead = when {
+        daysSinceLastTraining == null -> 1
+        else -> (2 - daysSinceLastTraining).coerceAtLeast(1)
     }
-    val nextMission = remember(today(), prof.daysPerWeek) {
-        val candidate = Calendar.getInstance()
-        var result: Pair<String, String>? = null
-        for (offset in 1..7) {
-            candidate.add(Calendar.DAY_OF_YEAR, 1)
-            val code = TrainingCalendarEngine.routineFor(prof.daysPerWeek, candidate.get(Calendar.DAY_OF_WEEK))
-            if (code != null) { result = fmtDate(candidate) to code; break }
-        }
-        result
+    val nextCandidate = TrainingCalendarEngine.nextEligibleSession(
+        prof.daysPerWeek, dow, scheduleShift, minimumDaysAhead, scheduleRotation
+    )
+    val nextMission = nextCandidate?.let { candidate ->
+        val date = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, candidate.daysFromToday) }
+        fmtDate(date) to candidate.routineCode
     }
     val nextMissionLabel = nextMission?.let { (date, code) ->
         val parsed = runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) }.getOrNull()
@@ -590,119 +693,148 @@ fun Home(store: Store, prof: Profile, rk: String, planned: String?, onPick: (Str
         "${dateText.replaceFirstChar { ch -> ch.uppercase() }} · ${ROUTINES.getValue(code).first}"
     }
     val displayRoutine = planned ?: rk
-    val firstExerciseName = ROUTINES[displayRoutine]?.second?.firstOrNull()
-    val firstExercise = EXS.firstOrNull { it.name == firstExerciseName }
-    val firstPlan = firstExercise?.let { progOf(store, it.name, 0) }
+    val routine = ROUTINES.getValue(displayRoutine)
+    val routineNames = routine.second
+    val firstExercise = EXS.firstOrNull { it.name == routineNames.firstOrNull() }
+    val firstPlan = firstExercise?.let { sessionProgOf(store, it.name, 0) }
+    val week = remember(today()) {
+        (6 downTo 0).map { i ->
+            val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -i)
+            fmtDate(c) to "DLMMJVS"[c.get(Calendar.DAY_OF_WEEK) - 1].toString()
+        }
+    }
+    val completedThisWeek = week.count { it.first in days }
 
     Page {
-        Text("Buenas, ${prof.alias}", fontSize = 28.sp, fontWeight = FontWeight.Black)
-        Text("BASE OPERATIVA  //  FRECUENCIA ${prof.daysPerWeek} DÍAS", color = ORANGE, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-        Spacer(Modifier.height(12.dp))
+        Text("CENTRO DE OPERACIONES", color = OLIVE, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.5.sp)
+        Text("Buenas, ${prof.alias}", fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Text("TU PLAN · ${prof.daysPerWeek} DÍAS POR SEMANA", color = ORANGE, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+
+        Spacer(Modifier.height(10.dp))
         Box2 {
             Text("ORDEN DEL DÍA", color = OLIVE, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.2.sp)
             when {
-                doneToday -> Text("MISIÓN COMPLETADA", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                doneToday -> {
+                    Text("MISIÓN COMPLETADA", color = ORANGE, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                    Text("El trabajo de hoy quedó registrado. No necesitas repetirlo.", color = Color.Gray)
+                }
+                painStopToday -> {
+                    Text("SESIÓN DETENIDA POR DOLOR", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Text("El entrenamiento queda bloqueado por hoy. No repitas el movimiento que produjo dolor.", color = Color.Gray)
+                }
+                cooldownActive -> {
+                    Text("RECUPERACIÓN ENTRE SESIONES", color = ORANGE, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                    Text("Tu última sesión fue hace ${daysSinceLastTraining ?: 0} día(s). Dejaremos al menos un día completo antes de la siguiente sesión.", color = Color.Gray)
+                }
+                initialAdaptation -> {
+                    Text("PRIMERA MISIÓN · ADAPTACIÓN", color = ORANGE, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                    Text("La evaluación ya estableció tu punto de partida. Hoy comienza una sesión inicial de volumen conservador para practicar los movimientos y registrar cómo respondes.")
+                }
                 planned != null -> {
-                    Text("ENTRENAMIENTO PROGRAMADO", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
-                    Text(ROUTINES.getValue(planned).first, fontSize = 23.sp, fontWeight = FontWeight.Black)
+                    Text("ENTRENAMIENTO DE HOY", color = ORANGE, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    Text(routine.first, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                    Text("${routineNames.size} ejercicios · volumen adaptado a tus registros · sin necesidad de gimnasio", color = Color.Gray)
                 }
                 else -> {
-                    Text("DÍA DE RECUPERACIÓN", color = ORANGE, fontSize = 20.sp, fontWeight = FontWeight.Black)
-                    Text("Hoy no tienes una sesión programada. El descanso forma parte de tu plan de ${prof.daysPerWeek} días.")
-                    if (nextMissionLabel != null) Text("PRÓXIMA MISIÓN · $nextMissionLabel", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                    Text("DÍA DE RECUPERACIÓN", color = ORANGE, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    Text("Hoy no hay una sesión programada. Puedes solicitar entrenar hoy si te has recuperado; CUARTEL ajustará la próxima fecha para dejar tiempo de recuperación.", color = Color.Gray)
+                    if (nextMissionLabel != null) Text("SIGUIENTE FECHA DEL PLAN · $nextMissionLabel", color = OLIVE, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 5.dp))
                 }
             }
-            if (planned != null && !doneToday && !painStopToday && firstExercise != null && firstPlan != null) {
+            if (!doneToday && !painStopToday && !cooldownActive && firstExercise != null && firstPlan != null) {
+                Spacer(Modifier.height(8.dp))
                 AnimatedExerciseDemo(firstExercise.name, firstPlan.level, Modifier.fillMaxWidth())
-                Text("Primer ejercicio: ${firstExercise.name} · ${firstExercise.levels[firstPlan.level.coerceIn(firstExercise.levels.indices)]}", color = Color.Gray, fontSize = 13.sp)
+                Text("PRIMER MOVIMIENTO · ${firstExercise.name}", color = ORANGE, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(firstExercise.levels[firstPlan.level.coerceIn(firstExercise.levels.indices)], color = Color.Gray, fontSize = 13.sp)
+                Text("${routineNames.size} movimientos · aproximadamente ${if (routineNames.size <= 4) "20–30" else "25–35"} min", color = Color.Gray, fontSize = 12.sp)
             }
-            if (painStopToday) Text(
-                "SESIÓN BLOQUEADA HOY: se registró dolor durante el entrenamiento. No inicies otra sesión hoy.",
-                color = ORANGE, fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Button(
-                onClick = { if (planned == null) showOffDayDialog = true else onStart() },
-                enabled = readyToTrain && !doneToday,
-                modifier = Modifier.fillMaxWidth().height(66.dp), shape = RoundedCornerShape(16.dp)
+                onClick = { if (planned == null && !initialAdaptation) showOffDayDialog = true else onStart(false) },
+                enabled = canStart,
+                modifier = Modifier.fillMaxWidth().height(62.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Text(
                     when {
                         doneToday -> "MISIÓN DE HOY COMPLETADA"
-                        painStopToday -> "SESIÓN BLOQUEADA POR DOLOR"
-                        !readyToTrain -> "DESCANSO RECOMENDADO"
-                        planned == null -> "SOLICITAR SESIÓN FUERA DEL PLAN"
-                        else -> "INICIAR MISIÓN"
+                        painStopToday -> "BLOQUEADO POR DOLOR"
+                        cooldownActive -> "RECUPERACIÓN NECESARIA"
+                        initialAdaptation -> "INICIAR PRIMERA SESIÓN"
+                        planned != null -> "INICIAR ENTRENAMIENTO"
+                        !readyToTrain -> "REVISAR PREPARACIÓN"
+                        else -> "ENTRENAR HOY Y AJUSTAR CALENDARIO"
                     },
-                    fontSize = 17.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
+                    fontSize = 15.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
                 )
             }
-            if (!readyToTrain) Text("No inicies una sesión exigente con preparación muy baja, fatiga/molestias intensas o dolor declarado.", color = ORANGE, fontWeight = FontWeight.Bold)
+            if (cooldownActive) Text("Próxima sesión elegible: ${nextMissionLabel ?: "fecha por definir"}", color = OLIVE, fontWeight = FontWeight.Bold)
+            if (painToday && !painStopToday) Text("Has indicado dolor hoy. No iniciaremos una sesión mientras siga presente.", color = ORANGE, fontWeight = FontWeight.Bold)
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Rutina:")
-            ROUTINES.forEach { (k, v) -> Opt(v.first, rk == k) { onPick(k) } }
-        }
-        if (planned != null && !doneToday) {
-            Title("CONTROL ANTES DE ENTRENAR")
+
+        if (!doneToday && !painStopToday && !cooldownActive) {
+            Title("PREPARACIÓN DE HOY")
             Box2 {
-                Text("Llena esta autoevaluación al comenzar una sesión programada. No mide tu nivel físico ni lo sube por sí sola.", color = Color.Gray)
-                Text("Preparación general", fontWeight = FontWeight.Bold)
+                Text("Una comprobación rápida antes de entrenar. No sube tu nivel por sí sola.", color = Color.Gray, fontSize = 13.sp)
+                Text("¿Cómo llegas hoy?", fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    (1..5).forEach { v -> Opt("$v", readiness == v) { readiness = v; store.put("readiness_${today()}", v.toString()) } }
+                    (1..5).forEach { v -> Opt("$v", readiness == v) {
+                        readiness = v; store.put("readiness_${today()}", v.toString())
+                    } }
                 }
-                Text("1 = muy baja · 5 = me siento muy bien", color = Color.Gray, fontSize = 12.sp)
-                Text("Molestia muscular / agujetas", fontWeight = FontWeight.Bold)
+                Text("1 = muy baja · 5 = muy bien", color = Color.Gray, fontSize = 11.sp)
+                Text("Agujetas / molestia muscular", fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    (0..5).forEach { v -> Opt("$v", soreness == v) { soreness = v; store.put("soreness_${today()}", v.toString()) } }
+                    (0..5).forEach { v -> Opt("$v", soreness == v) {
+                        soreness = v; store.put("soreness_${today()}", v.toString())
+                    } }
                 }
-                Text("0 = ninguna · 5 = muy intensa", color = Color.Gray, fontSize = 12.sp)
                 Text("Fatiga general", fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    (0..5).forEach { v -> Opt("$v", fatigue == v) { fatigue = v; store.put("fatigue_${today()}", v.toString()) } }
+                    (0..5).forEach { v -> Opt("$v", fatigue == v) {
+                        fatigue = v; store.put("fatigue_${today()}", v.toString())
+                    } }
                 }
-                Text("0 = ninguna · 5 = muy intensa", color = Color.Gray, fontSize = 12.sp)
-                if (painStopToday) {
-                    Text("Dolor registrado durante la sesión. El entrenamiento queda bloqueado por el resto del día; no se puede quitar esta alerta desde el control diario.", color = ORANGE, fontWeight = FontWeight.Bold)
-                } else {
-                    Opt("Tengo dolor hoy", painToday, Modifier.fillMaxWidth()) {
-                        painToday = !painToday; store.put("pain_${today()}", if (painToday) "1" else "0")
+                Opt("Tengo dolor hoy", painToday, Modifier.fillMaxWidth()) {
+                    painToday = !painToday; store.put("pain_${today()}", if (painToday) "1" else "0")
+                }
+                Text("El dolor no es una escala de esfuerzo. Si aparece durante un ejercicio, detén ese movimiento.", color = Color.Gray, fontSize = 12.sp)
+            }
+        }
+
+        Title("CALENDARIO DE ACTIVIDAD")
+        Box2 {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("ÚLTIMOS 7 DÍAS", color = OLIVE, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text("$completedThisWeek misiones completas", fontWeight = FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                week.forEach { (date, label) ->
+                    val completed = date in days
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(
+                            Modifier.size(31.dp).background(if (completed) ORANGE else TRACK, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) { Text(if (completed) "✓" else label, color = if (completed) Color.Black else Color.White, fontWeight = FontWeight.Bold) }
+                        Text(date.takeLast(2), color = Color.Gray, fontSize = 10.sp)
                     }
                 }
-                Text("El dolor no es una escala de esfuerzo: si aparece durante un movimiento, detén ese ejercicio.", color = Color.Gray, fontSize = 12.sp)
-            }
-        } else {
-            Title("RECUPERACIÓN")
-            Box2 {
-                Text("Hoy no tienes que completar la escala de preparación, agujetas ni fatiga. Es un día libre del calendario; descansa y vuelve a evaluar cómo llegas antes de tu próxima sesión.", color = Color.Gray)
             }
         }
-        Title("ESTA SEMANA")
-        Row(
-            Modifier.fillMaxWidth().height(80.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom
-        ) {
-            week.forEach { (d, l) ->
-                val on = d in days
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.width(26.dp).height(if (on) 50.dp else 8.dp).background(if (on) ORANGE else TRACK))
-                    Text(l, fontSize = 12.sp)
-                }
-            }
+
+        Title("CÓMO SUBE TU NIVEL")
+        Box2 {
+            Text("CUARTEL evalúa cada ejercicio por separado. Para proponer un aumento exige sesiones consecutivas con técnica limpia, margen suficiente y recuperación adecuada. Entrenar más días o marcar más repeticiones una sola vez no sube el nivel automáticamente.", color = Color.Gray)
         }
-        Spacer(Modifier.height(10.dp))
-        Text("Misiones completadas: ${days.size}", fontWeight = FontWeight.Bold)
     }
+
     if (showOffDayDialog) {
         AlertDialog(
             onDismissRequest = { showOffDayDialog = false },
-            title = { Text("Hoy está marcado como recuperación") },
-            text = { Text("La próxima sesión programada es ${nextMissionLabel ?: "la siguiente fecha disponible"}. Si continúas, harás una sesión fuera del calendario; no necesitas compensar un día perdido. Continúa solo si estás recuperado y sin dolor.") },
+            title = { Text("¿Reprogramar desde hoy?") },
+            text = { Text("Hoy es un día libre del calendario. Si estás recuperado y sin dolor, puedes realizar ${routine.first}. Al guardar la sesión, CUARTEL registrará la fecha real y la siguiente sesión se moverá a la primera fecha programada que deje al menos un día completo de recuperación. No se acumularán entrenamientos.") },
             confirmButton = {
-                TextButton(onClick = { showOffDayDialog = false; onStart() }) { Text("CONTINUAR") }
+                TextButton(onClick = { showOffDayDialog = false; onStart(true) }) { Text("ENTRENAR HOY") }
             },
             dismissButton = {
                 TextButton(onClick = { showOffDayDialog = false }) { Text("RESPETAR DESCANSO") }
@@ -716,10 +848,17 @@ fun Brief(rk: String, store: Store, prof: Profile, onBack: () -> Unit, onGo: () 
     val (title, names) = ROUTINES.getValue(rk)
     val exs = names.map { n -> EXS.first { it.name == n } }
     Page {
-        Title("BRIEFING: $title")
-        Text("La prescripción se adapta por ejercicio. No se sube la dificultad por un rango global.", color = Color.Gray)
+        Title(if (store.get("initial_adaptation_pending") == "1") "BRIEFING · PRIMERA SESIÓN" else "BRIEFING: $title")
+        if (store.get("initial_adaptation_pending") == "1") {
+            Box2 {
+                Text("SESIÓN DE ADAPTACIÓN", color = ORANGE, fontWeight = FontWeight.Black)
+                Text("Hoy usarás como máximo 2 series de 4–6 repeticiones por ejercicio, con al menos 120 segundos de descanso orientativo. Practica el recorrido; no busques agotarte ni llegar al fallo.")
+            }
+        } else {
+            Text("La prescripción se adapta por ejercicio. No se sube la dificultad por un rango global.", color = Color.Gray)
+        }
         exs.forEach { ex ->
-            val p = progOf(store, ex.name, 0)
+            val p = sessionProgOf(store, ex.name, 0)
             Box2 {
                 Text(ex.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 AnimatedExerciseDemo(ex.name, p.level, Modifier.fillMaxWidth(0.92f).align(Alignment.CenterHorizontally))
@@ -767,7 +906,13 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
     val sessionSets = remember(ei) { mutableStateListOf<SetPerformance>() }
 
     val ex = EXS.first { it.name == names[ei] }
-    val prog = progOf(store, ex.name, 0)
+    val prog = sessionProgOf(store, ex.name, 0)
+    val phaseLabels = if (ex.name == "Dead bug") listOf("EXTIENDE", "PAUSA", "REGRESA") else phases.map { it.cue }
+    val phaseDescription = if (ex.name == "Dead bug") {
+        "Ritmo guiado: EXTIENDE 2 s · PAUSA 1 s · REGRESA 2 s. El contador registra ciclos temporizados; no detecta tu cuerpo ni verifica la técnica."
+    } else {
+        "Ritmo guiado: BAJA 2 s · PAUSA 1 s · SUBE 2 s. El contador registra ciclos temporizados; no detecta tu cuerpo ni verifica la técnica."
+    }
 
     fun recordSessionLifecycle(status: SessionStatus) {
         if (lifecycleRecorded) return
@@ -891,6 +1036,35 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
             val newlySaved = store.appendUniqueLine("training_history", AnalyticsEngine.encode(event), eventId)
             if (sessionSets.size < si) sessionSets.add(set)
             hasSavedSet = true
+            store.put("last_training_session_date", sessionDate)
+            val activeRoutine = store.get("active_session_routine")
+            if (!painReported && activeRoutine in ROUTINES.keys) {
+                store.put("last_training_routine", activeRoutine)
+            }
+            if (store.get("pending_offday_replan") == "1") {
+                val originDate = store.get("pending_offday_origin_date")
+                val nextRoutine = store.get("pending_offday_next_routine")
+                if (!painReported && originDate == sessionDate && nextRoutine in ROUTINES.keys) {
+                    val nextSession = TrainingCalendarEngine.nextEligibleRoutine(
+                        prof.daysPerWeek,
+                        Calendar.getInstance().get(Calendar.DAY_OF_WEEK),
+                        nextRoutine,
+                        minimumDaysAhead = 2
+                    )
+                    if (nextSession != null) {
+                        val nextDate = Calendar.getInstance().apply {
+                            add(Calendar.DAY_OF_YEAR, nextSession.daysFromToday)
+                        }
+                        store.put("schedule_shift_days", nextSession.shiftDays.toString())
+                        store.put("schedule_routine_rotation", nextSession.routineRotation.toString())
+                        store.put("replanned_date", fmtDate(nextDate))
+                        store.put("replanned_routine", nextSession.routineCode)
+                    }
+                }
+                store.put("pending_offday_replan", "0")
+                store.put("pending_offday_origin_date", "")
+                store.put("pending_offday_next_routine", "")
+            }
             total = if (newlySaved) total + actualReps else {
                 AnalyticsEngine.decode(store.get("training_history"))
                     .filter { it.sessionId == sessionId }
@@ -905,6 +1079,17 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
 
             if (painReported) {
                 stopCause = SessionStatus.STOPPED_PAIN
+                if (store.get("active_offday_override") == "1") {
+                    store.put("last_training_routine", store.get("active_previous_routine"))
+                    store.put("schedule_shift_days", store.get("active_previous_shift", "0"))
+                    store.put("schedule_routine_rotation", store.get("active_previous_rotation", "0"))
+                    store.put("replanned_date", store.get("active_previous_replanned_date"))
+                    store.put("replanned_routine", store.get("active_previous_replanned_routine"))
+                    store.put("active_offday_override", "0")
+                }
+                store.put("pending_offday_replan", "0")
+                store.put("pending_offday_origin_date", "")
+                store.put("pending_offday_next_routine", "")
                 store.put("pain_${today()}", "1")
                 store.put("pain_stop_${today()}", "1")
                 recordSessionLifecycle(SessionStatus.STOPPED_PAIN)
@@ -989,7 +1174,7 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
             Text("EQUIPO · ${ex.equip}", color = OLIVE, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             stepsFor(ex, prog.level).forEachIndexed { i, line -> Text("${i + 1}. $line", modifier = Modifier.padding(top = 4.dp)) }
             Text("⚠ ${ex.mistake}", color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-            Text("Ritmo guiado: BAJA 2 s · PAUSA 1 s · SUBE 2 s. El contador registra ciclos temporizados; no detecta tu cuerpo ni verifica la técnica.", color = Color.Gray, fontSize = 13.sp)
+            Text(phaseDescription, color = Color.Gray, fontSize = 13.sp)
         }
         when (stage) {
             "ready" -> Box2 {
@@ -1002,7 +1187,7 @@ fun Exec(names: List<String>, store: Store, prof: Profile, onFinish: (Int, List<
             }
             "working" -> Box2 {
                 Text("SERIE $si/${prog.sets} · REPETICIÓN ${repCount + 1}", color = ORANGE, fontWeight = FontWeight.Black)
-                Text(phases[phaseIndex].cue, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                Text(phaseLabels[phaseIndex], fontSize = 34.sp, fontWeight = FontWeight.Black)
                 Text("${phaseRemaining} s", fontSize = 48.sp, fontWeight = FontWeight.Black)
                 Text("Repeticiones registradas por tempo: $repCount · Objetivo inicial: ${prog.reps}. El objetivo no detiene la serie; termina cuando corresponda sin forzar repeticiones adicionales.")
                 if (repCount >= prog.reps) Text("OBJETIVO ALCANZADO · Mantén la técnica. Puedes terminar aquí o continuar solo si aún puedes hacerlo con control.", color = OLIVE, fontWeight = FontWeight.Bold)
@@ -1198,11 +1383,20 @@ fun Hoy(store: Store, prof: Profile, training: Boolean) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
         )
+        Text("La búsqueda revisa todo el catálogo aunque tengas otra categoría seleccionada. Las categorías filtran cuando el buscador está vacío.", color = Color.Gray, fontSize = 12.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Opt("Todas", cat == -1) { cat = -1 }
             CATS.forEachIndexed { i, c -> Opt(c, cat == i) { cat = i } }
         }
-        val filteredFoods = FOODS.filter { it.cat == cat && it.name.contains(foodQuery.trim(), ignoreCase = true) }
-        if (filteredFoods.isEmpty()) Text("No hay coincidencias en esta categoría.", color = Color.Gray)
+        val query = foodQuery.trim()
+        val filteredFoods = FOODS.filter { food ->
+            if (query.isNotBlank()) {
+                food.name.contains(query, ignoreCase = true) || food.unit.contains(query, ignoreCase = true)
+            } else {
+                cat == -1 || food.cat == cat
+            }
+        }
+        if (filteredFoods.isEmpty()) Text("No hay coincidencias en todo el catálogo.", color = Color.Gray)
         filteredFoods.forEach { f ->
             val q = log[f.name] ?: 0
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

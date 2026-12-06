@@ -129,6 +129,76 @@ object TrainingCalendarEngine {
         return code[dayOfWeek]
     }
 
+    /** Aplica un desplazamiento semanal sin alterar el orden de las rutinas. */
+    fun routineForShifted(
+        daysPerWeek: Int,
+        actualDayOfWeek: Int,
+        shiftDays: Int = 0,
+        routineRotation: Int = 0
+    ): String? {
+        val normalizedShift = ((shiftDays % 7) + 7) % 7
+        val baseDay = (((actualDayOfWeek - 1 - normalizedShift) % 7) + 7) % 7 + 1
+        val baseRoutine = routineFor(daysPerWeek, baseDay) ?: return null
+        if (daysPerWeek.coerceIn(2, 3) == 2) return baseRoutine
+        val sequence = listOf("A", "B", "C")
+        val currentIndex = sequence.indexOf(baseRoutine)
+        if (currentIndex < 0) return baseRoutine
+        val rotation = ((routineRotation % sequence.size) + sequence.size) % sequence.size
+        return sequence[(currentIndex + rotation) % sequence.size]
+    }
+
+    data class NextSession(
+        val daysFromToday: Int, val dayOfWeek: Int, val routineCode: String,
+        val shiftDays: Int = 0, val routineRotation: Int = 0
+    )
+
+    /**
+     * Alinea la semana futura con una rutina concreta después de entrenar fuera del calendario.
+     * Busca la fecha más próxima que deje el descanso mínimo y el desplazamiento semanal
+     * que mantiene el orden A/B/C (o D en el plan de dos días).
+     */
+    fun nextEligibleRoutine(
+        daysPerWeek: Int,
+        todayDayOfWeek: Int,
+        routineCode: String,
+        minimumDaysAhead: Int = 2
+    ): NextSession? {
+        val validCodes = if (daysPerWeek.coerceIn(2, 3) == 2) setOf("D") else setOf("A", "B", "C")
+        if (routineCode !in validCodes) return null
+        val firstOffset = minimumDaysAhead.coerceIn(1, 7)
+        for (offset in firstOffset..14) {
+            val day = ((todayDayOfWeek - 1 + offset) % 7) + 1
+            for (shift in 0..6) {
+                for (rotation in 0..2) {
+                    if (routineForShifted(daysPerWeek, day, shift, rotation) == routineCode) {
+                        return NextSession(offset, day, routineCode, shift, rotation)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Busca la siguiente sesión elegible respetando el intervalo mínimo entre fechas.
+     * minimumDaysAhead=2 significa dejar al menos un día completo de recuperación.
+     */
+    fun nextEligibleSession(
+        daysPerWeek: Int,
+        todayDayOfWeek: Int,
+        shiftDays: Int = 0,
+        minimumDaysAhead: Int = 1,
+        routineRotation: Int = 0
+    ): NextSession? {
+        val firstOffset = minimumDaysAhead.coerceIn(1, 7)
+        for (offset in firstOffset..14) {
+            val day = ((todayDayOfWeek - 1 + offset) % 7) + 1
+            val routine = routineForShifted(daysPerWeek, day, shiftDays, routineRotation)
+            if (routine != null) return NextSession(offset, day, routine, shiftDays, routineRotation)
+        }
+        return null
+    }
+
     /** Devuelve el próximo día de reprogramación, evitando repetir el día actual. */
     fun nextRescheduleDay(todayDayOfWeek: Int, daysPerWeek: Int, completedDays: Set<Int>): Int? {
         val planned = plannedDays(daysPerWeek)

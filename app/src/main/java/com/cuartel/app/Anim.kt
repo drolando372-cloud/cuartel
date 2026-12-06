@@ -5,7 +5,7 @@ import android.graphics.Movie
 import android.os.SystemClock
 import android.view.View
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,7 +29,7 @@ private fun o(x: Number, y: Number) = Offset(x.toFloat(), y.toFloat())
 private fun pose(h: Offset, s: Offset, hp: Offset, e: Offset, w: Offset, k: Offset, f: Offset,
                  k2: Offset = k, f2: Offset = f) = Pose(h, s, hp, e, w, k, f, k2, f2)
 
-class Anim(val a: Pose, val b: Pose, val props: List<List<Int>> = emptyList(), val weight: Boolean = false)
+data class Anim(val a: Pose, val b: Pose, val props: List<List<Int>> = emptyList(), val weight: Boolean = false)
 
 // Coordenadas: ancho 0..100, suelo en y=54. Figura de perfil. Pose A -> Pose B en bucle.
 val ANIMS: Map<String, Anim> = mapOf(
@@ -93,8 +93,10 @@ val ANIMS: Map<String, Anim> = mapOf(
         listOf(listOf(86, 5, 86, 54), listOf(83, 40, 86, 40))
     ),
     "Dead bug" to Anim(
-        pose(o(18, 35), o(25, 36), o(43, 39), o(21, 25), o(18, 13), o(51, 28), o(63, 17), o(52, 44), o(66, 54)),
-        pose(o(18, 35), o(25, 36), o(43, 39), o(27, 24), o(36, 16), o(49, 24), o(60, 10), o(52, 44), o(66, 54)),
+        // En decúbito supino: cabeza a la izquierda, columna estable y piernas elevadas.
+        pose(o(18, 35), o(25, 36), o(43, 39), o(21, 25), o(18, 13), o(54, 25), o(54, 13), o(58, 40), o(58, 28)),
+        // Brazo contrario y pierna se extienden sin mover el tronco ni la pierna de apoyo.
+        pose(o(18, 35), o(25, 36), o(43, 39), o(13, 25), o(5, 13), o(54, 25), o(82, 42), o(58, 40), o(58, 28)),
         listOf(listOf(4, 54, 96, 54), listOf(12, 54, 12, 58), listOf(96, 54, 96, 58))
     ),
     "Remo invertido" to Anim(
@@ -121,39 +123,169 @@ val ANIMS: Map<String, Anim> = mapOf(
     )
 )
 
+/**
+ * Devuelve la escena que corresponde a la variante real. Las variantes que solo
+ * cambian la carga reutilizan el mismo movimiento; las que cambian apoyo/postura
+ * cambian también la geometría y los apoyos dibujados.
+ */
+internal fun variantAnimation(name: String, variation: Int): Anim? {
+    val base = ANIMS[name] ?: return null
+    val level = variation.coerceIn(0, 2)
+    return when (name) {
+        "Flexiones" -> when (level) {
+            0 -> base // apoyo alto/inclinado: GIF didáctico local
+            1 -> Anim(
+                a = pose(o(78, 34), o(70, 37), o(43, 39), o(69, 44), o(70, 54), o(23, 42), o(8, 54)),
+                b = pose(o(78, 45), o(70, 47), o(43, 45), o(65, 51), o(70, 54), o(23, 48), o(8, 54))
+            ) // manos y pies en el suelo
+            else -> Anim(
+                a = pose(o(78, 32), o(70, 35), o(43, 37), o(69, 43), o(70, 54), o(23, 31), o(8, 31)),
+                b = pose(o(78, 43), o(70, 45), o(43, 43), o(65, 50), o(70, 54), o(23, 31), o(8, 31)),
+                props = listOf(listOf(4, 31, 27, 31), listOf(6, 31, 6, 54), listOf(25, 31, 25, 54))
+            ) // pies elevados sobre una superficie estable
+        }
+        "Flexiones pike" -> when (level) {
+            0 -> base
+            1 -> base.copy(
+                a = base.a.copy(ft = o(82, 45), ft2 = o(87, 45)),
+                b = base.b.copy(ft = o(82, 45), ft2 = o(87, 45)),
+                props = listOf(listOf(73, 45, 94, 45), listOf(75, 45, 75, 54), listOf(92, 45, 92, 54))
+            )
+            else -> base.copy(
+                a = base.a.copy(hip = o(62, 16), sh = o(43, 32), kn = o(78, 31), ft = o(89, 28), kn2 = o(80, 35), ft2 = o(91, 31)),
+                b = base.b.copy(hip = o(62, 19), sh = o(46, 42), el = o(47, 48), hand = o(36, 54), kn = o(78, 31), ft = o(89, 28), kn2 = o(80, 35), ft2 = o(91, 31)),
+                props = listOf(listOf(92, 3, 92, 54), listOf(86, 42, 92, 42))
+            )
+        }
+        "Fondos de tríceps" -> when (level) {
+            0 -> base
+            1 -> base.copy(
+                a = base.a.copy(ft = o(73, 45), ft2 = o(80, 45)),
+                b = base.b.copy(ft = o(73, 45), ft2 = o(80, 45)),
+                props = base.props + listOf(listOf(67, 45, 88, 45), listOf(69, 45, 69, 54), listOf(86, 45, 86, 54))
+            )
+            else -> base.copy(
+                a = base.a.copy(ft2 = o(72, 43), kn2 = o(62, 35)),
+                b = base.b.copy(ft2 = o(72, 43), kn2 = o(62, 35)),
+                props = base.props
+            )
+        }
+        "Flexiones declinadas" -> {
+            // Nivel 1 y 2 usan la misma altura de silla; el nivel 2 solo ralentiza la bajada.
+            val platformY = if (level == 0) 48f else 43f
+            val platformX = if (level == 0) 68f else 64f
+            base.copy(
+                a = base.a.copy(kn = o(56, platformY - 3), ft = o(66, platformY), kn2 = o(60, platformY - 3), ft2 = o(70, platformY)),
+                b = base.b.copy(kn = o(56, platformY - 3), ft = o(66, platformY), kn2 = o(60, platformY - 3), ft2 = o(70, platformY)),
+                props = listOf(
+                    listOf(platformX.toInt(), platformY.toInt(), 91, platformY.toInt()),
+                    listOf(platformX.toInt() + 2, platformY.toInt(), platformX.toInt() + 2, 54),
+                    listOf(89, platformY.toInt(), 89, 54)
+                )
+            )
+        }
+        "Zancada atrás asistida" -> {
+            val standing = base.a.copy(
+                head = o(42, 8), sh = o(46, 16), hip = o(49, 30),
+                el = o(66, 17), hand = o(84, 17),
+                kn = o(43, 42), ft = o(43, 54), kn2 = o(62, 42), ft2 = o(72, 54)
+            )
+            val lowered = base.b.copy(
+                head = o(42, 18), sh = o(46, 26), hip = o(49, 39),
+                el = o(66, 27), hand = o(84, 27),
+                kn = o(34, 48), ft = o(43, 54), kn2 = o(68, 44), ft2 = o(72, 54)
+            )
+            when (level) {
+                0 -> base.copy(
+                    a = standing, b = lowered,
+                    props = listOf(listOf(86, 4, 86, 54), listOf(0, 54, 100, 54))
+                ) // mano en contacto claro con pared
+                1 -> base.copy(
+                    a = standing.copy(el = o(53, 24), hand = o(52, 31)),
+                    b = lowered.copy(el = o(53, 33), hand = o(52, 40)),
+                    props = emptyList()
+                )
+                else -> base.copy(
+                    a = standing.copy(el = o(55, 24), hand = o(59, 29)),
+                    b = lowered.copy(el = o(55, 33), hand = o(59, 39)),
+                    props = emptyList(), weight = true
+                )
+            }
+        }
+        "Dead bug" -> when (level) {
+            0 -> base.copy(
+                a = base.a.copy(el = o(21, 25), hand = o(18, 13), kn = o(54, 25), ft = o(54, 13), kn2 = o(58, 40), ft2 = o(58, 28)),
+                b = base.a.copy(el = o(21, 25), hand = o(18, 13), kn = o(54, 25), ft = o(80, 43), kn2 = o(58, 40), ft2 = o(58, 28))
+            ) // una pierna se extiende; brazo, tronco y pierna contraria permanecen estables
+            1 -> base
+            else -> base.copy(
+                a = base.a.copy(hand = o(18, 13), ft = o(54, 13), kn = o(54, 25), kn2 = o(58, 40), ft2 = o(58, 28)),
+                b = base.b.copy(el = o(11, 22), hand = o(1, 8), kn = o(59, 30), ft = o(92, 50), kn2 = o(58, 40), ft2 = o(58, 28))
+            ) // mayor palanca de brazo y pierna contrarios
+        }
+        "Step-ups", "Remo unilateral", "Remo con mochila", "Remo invertido",
+        "Curl de bíceps", "Press militar", "Pájaros inclinados" -> base.copy(a = base.b, b = base.a)
+        else -> base // misma mecánica; la carga no requiere otra animación
+    }
+}
+
 @Composable
-fun ExAnim(name: String, modifier: Modifier = Modifier) {
-    val an = ANIMS[name] ?: return
-    val t by rememberInfiniteTransition(label = "t").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "a"
+fun ExAnim(
+    name: String,
+    variation: Int = 0,
+    modifier: Modifier = Modifier,
+    cycleProgress: Float? = null
+) {
+    val an = variantAnimation(name, variation) ?: return
+    val idleProgress by rememberInfiniteTransition(label = "exercise-motion-$name-$variation").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "motion-progress"
     )
+    val normalizedCycle = (cycleProgress ?: idleProgress).coerceIn(0f, 1f)
+    // BAJA: posición inicial -> final. PAUSA: final. SUBE: regreso controlado.
+    val poseProgress = if (normalizedCycle <= 0.5f) normalizedCycle * 2f else (1f - normalizedCycle) * 2f
+
     Canvas(modifier.aspectRatio(100f / 66f)) {
         val s = size.width / 100f
         fun m(p: Offset) = Offset(p.x * s, (p.y + 8f) * s)
-        fun mix(x: Offset, y: Offset) = Offset(x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t)
         fun ln(p: Offset, q: Offset, c: Color, w: Float) =
             drawLine(c, m(p), m(q), strokeWidth = w * s, cap = StrokeCap.Round)
+        fun dot(p: Offset, c: Color = Color.White, r: Float = 1.7f) = drawCircle(c, r * s, m(p))
+        fun mix(x: Offset, y: Offset) = Offset(
+            x.x + (y.x - x.x) * poseProgress,
+            x.y + (y.y - x.y) * poseProgress
+        )
 
-        val gray = Color(0xFF777777)
-        ln(Offset(0f, 54f), Offset(100f, 54f), Color(0xFF555555), 1f)
-        an.props.forEach { ln(Offset(it[0].toFloat(), it[1].toFloat()), Offset(it[2].toFloat(), it[3].toFloat()), gray, 1.6f) }
+        val floor = Color(0xFF626B63)
+        val support = OLIVE.copy(alpha = 0.95f)
+        ln(o(0, 54), o(100, 54), floor, 1.3f)
+        an.props.forEach { line -> ln(o(line[0], line[1]), o(line[2], line[3]), support, 2.0f) }
 
         val a = an.a; val b = an.b
         val head = mix(a.head, b.head); val sh = mix(a.sh, b.sh); val hip = mix(a.hip, b.hip)
         val el = mix(a.el, b.el); val hand = mix(a.hand, b.hand)
         val kn = mix(a.kn, b.kn); val ft = mix(a.ft, b.ft)
         val kn2 = mix(a.kn2, b.kn2); val ft2 = mix(a.ft2, b.ft2)
-
-        val far = Color(0xFFAAAAAA)
-        ln(hip, kn2, far, 2.4f); ln(kn2, ft2, far, 2.4f)
-        ln(hip, kn, Color.White, 2.6f); ln(kn, ft, Color.White, 2.6f)
-        ln(sh, hip, Color.White, 3.2f)
-        ln(sh, el, ORANGE, 2.4f); ln(el, hand, ORANGE, 2.4f)
-        drawCircle(Color.White, 4.2f * s, m(head))
-        if (an.weight) drawCircle(ORANGE, 2.8f * s, m(hand))
+        val far = Color(0xFF9CA39D)
+        // Extremidades lejanas y cercanas para que el apoyo y la postura se distingan.
+        ln(hip, kn2, far, 3.0f); ln(kn2, ft2, far, 3.0f)
+        ln(hip, kn, Color.White, 3.2f); ln(kn, ft, Color.White, 3.2f)
+        ln(sh, hip, Color.White, 4.0f)
+        ln(sh, el, ORANGE, 3.0f); ln(el, hand, ORANGE, 3.0f)
+        dot(sh, Color.White, 2.1f); dot(el, ORANGE, 1.8f); dot(hip, Color.White, 1.9f)
+        dot(kn, Color.White, 1.9f); dot(kn2, far, 1.7f)
+        drawCircle(Color.White, 4.3f * s, m(head))
+        if (an.weight) {
+            drawCircle(ORANGE, 3.0f * s, m(hand))
+            drawCircle(Color(0xFFFFD08A), 1.0f * s, m(hand))
+        }
     }
 }
-
 
 /** Reproduce GIFs locales sin librerías externas ni conexión a internet. */
 private class LocalGifView(context: Context, assetPath: String) : View(context) {
@@ -200,6 +332,6 @@ fun AnimatedExerciseDemo(
             modifier = modifier.aspectRatio(355f / 267f)
         )
     } else {
-        ExAnim(name, modifier)
+        ExAnim(name, variation, modifier, cycleProgress)
     }
 }

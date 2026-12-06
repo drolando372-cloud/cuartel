@@ -173,6 +173,17 @@ fun progOf(s: Store, name: String, lvl: Int): Prog {
     )
 }
 
+/** Prescripción temporal, conservadora y no persistida para la primera sesión de adaptación. */
+fun sessionProgOf(s: Store, name: String, lvl: Int): Prog {
+    val base = progOf(s, name, lvl)
+    if (s.get("initial_adaptation_pending") != "1") return base
+    return base.copy(
+        reps = minOf(base.reps, 6).coerceAtLeast(4),
+        sets = minOf(base.sets, 2).coerceAtLeast(1),
+        rest = maxOf(base.rest, 120)
+    )
+}
+
 
 // ---------- Ejercicios ----------
 data class Ex(val name: String, val equip: String, val levels: List<String>, val steps: List<String>, val mistake: String)
@@ -256,10 +267,10 @@ val EXS = listOf(
 fun stepsFor(ex: Ex, level: Int): List<String> = when (ex.name) {
     "Flexiones" -> when (level.coerceIn(0, 2)) {
         0 -> listOf(
-            "Coloca las manos sobre una pared o un apoyo rígido y estable, aproximadamente a la altura del pecho.",
-            "Aléjate hasta que el cuerpo forme una línea recta desde la cabeza hasta los talones.",
-            "Flexiona los codos y acerca el pecho al apoyo; mantén el abdomen firme.",
-            "Empuja el apoyo para volver. No hundas la cadera ni bloquees los codos con violencia."
+            "Coloca las manos sobre una mesa robusta o encimera que no se mueva, aproximadamente a la altura del pecho. No uses una silla suelta.",
+            "Aléjate hasta formar una línea recta desde la cabeza hasta los talones; apoya el peso en las manos y en las puntas de los pies.",
+            "Flexiona los codos y acerca el pecho al borde del apoyo. Mantén abdomen y glúteos activos.",
+            "Empuja el apoyo para volver. No hundas la cadera ni adelantes la cabeza."
         )
         1 -> listOf(
             "Coloca las manos en el suelo, un poco más abiertas que los hombros.",
@@ -272,6 +283,46 @@ fun stepsFor(ex: Ex, level: Int): List<String> = when (ex.name) {
             "Mantén el cuerpo alineado y el abdomen activo; evita arquear la espalda.",
             "Baja el pecho entre las manos con un recorrido que puedas controlar.",
             "Empuja el suelo y vuelve arriba sin perder la alineación."
+        )
+    }
+    "Fondos de tríceps" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf(
+            "Usa una silla pesada, estable y apoyada contra una pared. Si se mueve, no hagas el ejercicio.",
+            "Siéntate en el borde y coloca las manos junto a las caderas, con los dedos hacia delante.",
+            "Lleva la cadera apenas delante del asiento. Flexiona los codos hacia atrás y baja solo un recorrido cómodo.",
+            "Empuja el asiento para volver. Mantén los hombros lejos de las orejas y no fuerces profundidad."
+        )
+        1 -> listOf(
+            "Coloca las manos en una silla estable y los talones sobre un segundo apoyo firme y bajo.",
+            "Mantén la cadera cerca del borde de la silla; no te alejes demasiado del apoyo.",
+            "Flexiona los codos hacia atrás y baja solo hasta donde los hombros estén cómodos.",
+            "Empuja con las manos para regresar. Detente si aparece molestia en hombros o codos."
+        )
+        else -> listOf(
+            "Usa la posición de fondos con pies en el suelo; levanta una pierna solo si ya controlas esa variante sin dolor.",
+            "Mantén la cadera cerca de la silla y el tronco estable.",
+            "Baja con un recorrido corto, sin dejar que los hombros se desplacen hacia delante.",
+            "Empuja para volver y alterna la pierna elevada. Si pierdes control, vuelve a apoyar ambos pies."
+        )
+    }
+    "Flexiones declinadas" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf(
+            "Apoya los pies sobre una cama firme y estable; coloca las manos en el suelo algo más abiertas que los hombros.",
+            "Alinea cabeza, espalda y cadera. Mantén el abdomen activo.",
+            "Baja el pecho hacia el suelo doblando los codos, sin arquear la espalda.",
+            "Empuja el suelo para volver. Si el apoyo se mueve, no uses esta variante."
+        )
+        1 -> listOf(
+            "Apoya los pies sobre una silla robusta, inmóvil y contra una pared; manos en el suelo.",
+            "Mantén el cuerpo alineado y los pies centrados sobre el asiento.",
+            "Baja el pecho con control y sin hundir la cadera.",
+            "Empuja el suelo para volver. No uses una silla ligera ni inestable."
+        )
+        else -> listOf(
+            "Usa el apoyo alto únicamente si ya dominas la variante anterior; manos firmes en el suelo y pies sobre la silla estable.",
+            "Mantén el abdomen y los glúteos activos para evitar arquear la zona lumbar.",
+            "Baja contando aproximadamente 3 segundos, sin buscar más recorrido del que controles.",
+            "Empuja el suelo para volver. Detente si la postura se deteriora."
         )
     }
     "Flexiones pike" -> when (level.coerceIn(0, 2)) {
@@ -288,6 +339,26 @@ fun stepsFor(ex: Ex, level: Int): List<String> = when (ex.name) {
         0 -> listOf("Pies aproximadamente al ancho de los hombros; brazos al frente para equilibrarte.", "Lleva la cadera atrás y abajo, sin levantar los talones.", "Baja solo hasta donde la espalda y las rodillas se mantengan controladas.", "Empuja el suelo con todo el pie para levantarte.")
         1 -> listOf("Abraza una mochila ligera y bien cerrada contra el pecho.", "Pies firmes y abdomen activo; inicia llevando cadera atrás y abajo.", "Deja que las rodillas sigan la dirección de los pies.", "Sube empujando el suelo sin redondear la espalda.")
         else -> listOf("Aumenta un poco la carga de la mochila, sin objetos sueltos.", "Mantén la carga pegada al pecho y el torso estable.", "Baja con control y sin despegar los talones.", "Sube con el mismo control. Detente si cambia la postura.")
+    }
+    "Dead bug" -> when (level.coerceIn(0, 2)) {
+        0 -> listOf(
+            "Acuéstate boca arriba sobre una superficie cómoda. Mantén la zona lumbar apoyada sin forzarla.",
+            "Mantén caderas y rodillas flexionadas; mueve solo un brazo o una pierna cada vez.",
+            "Aleja esa extremidad lentamente hasta donde puedas mantener el tronco quieto.",
+            "Regresa al centro y alterna. No arquees la espalda ni contengas la respiración."
+        )
+        1 -> listOf(
+            "Acuéstate boca arriba; coloca caderas y rodillas aproximadamente a 90 grados y brazos apuntando al techo.",
+            "Extiende lentamente el brazo derecho y la pierna izquierda en direcciones opuestas.",
+            "Detente antes de que la zona lumbar se despegue del suelo.",
+            "Regresa al centro y alterna los lados con control."
+        )
+        else -> listOf(
+            "Adopta la posición inicial del dead bug con abdomen activo y espalda baja estable.",
+            "Extiende brazo y pierna contrarios con un recorrido más largo, solo si mantienes la espalda apoyada.",
+            "Haz una pausa breve en el punto más lejano sin contener la respiración.",
+            "Regresa lentamente y cambia de lado. Reduce el recorrido si la espalda se arquea."
+        )
     }
     else -> ex.steps
 }
